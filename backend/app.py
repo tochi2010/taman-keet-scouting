@@ -89,6 +89,7 @@ def stream_reports(all_reports: bool = False):
             "stage": stage,
             "nextRetryAt": report.get("retry_at"),
             "matchNumber": analysis.get("matchNumber"),
+            "localNimReview": (report.get("local_nim_review") or {}).get("status", "NOT_RUN"),
             "localVision": {
                 "status": (report.get("local_vision") or {}).get("status", "NOT_RUN"),
                 "tipCount": len((report.get("local_vision") or {}).get("events") or []),
