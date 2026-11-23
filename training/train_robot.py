@@ -50,7 +50,7 @@ def train(dataset: Path, epochs=35, imgsz=640, batch=8, device="cpu"):
     if not (0 <= map50 <= 1):
         raise SystemExit("Métricas inválidas: se suspende exportación")
     exported=Path(trained.export(format="onnx",imgsz=imgsz,dynamic=False,
-                                 half=False,simplify=False,nms=False))
+                                 half=False,simplify=False,nms=False,opset=20))
     if not exported.is_file():
         raise SystemExit("Ultralytics no generó ONNX")
     # Verify actual model output has YOLO26 end-to-end shape expected by runtime.
