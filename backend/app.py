@@ -102,7 +102,7 @@ def stream_report(report_id: str, compact: bool = False):
     if compact:
         report = json.loads(path.read_text(encoding="utf-8"))
         return {key: report.get(key) for key in (
-            "source", "analysis", "reviewed_analysis", "nvidia_review", "local_vision",
+            "source", "analysis", "reviewed_analysis", "nvidia_review", "local_vision", "local_nim_review",
             "analysis_revisions", "official_review",
         )}
     return FileResponse(path, media_type="application/json")
@@ -149,6 +149,38 @@ def run_local_vision(report_id: str):
         from capture.signal_scout import save_report
         save_report(path, report)
     return result
+
+
+@app.post("/api/streams/reports/{report_id}/review-local-with-nim")
+def review_local_with_nim(report_id: str):
+    if not settings.nvidia_api_key:
+        raise HTTPException(503, "Configura NVIDIA_API_KEY localmente")
+    path = signal_report_path(report_id)
+    clip = path.with_suffix(".mp4")
+    if not clip.is_file():
+        raise HTTPException(404, "Clip no disponible")
+    with report_retry_lock:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        candidates = (report.get("local_vision") or {}).get("review_candidates") or []
+        if not candidates:
+            raise HTTPException(409, "No hay candidatos locales para revisión NVIDIA")
+        # Do not silently reuse more quota when a review is already saved.
+        if (report.get("local_nim_review") or {}).get("status") == "NEEDS_REVIEW":
+            return report["local_nim_review"]
+    from integrations.nvidia import review_local_hive_candidates
+    try:
+        reviewed = review_local_hive_candidates(clip, candidates)
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except Exception as exc:
+        # Network errors remain explicit; never replace them with fabricated results.
+        raise HTTPException(502, "NVIDIA no respondió a la revisión local") from exc
+    with report_retry_lock:
+        latest = json.loads(path.read_text(encoding="utf-8"))
+        latest["local_nim_review"] = reviewed
+        from capture.signal_scout import save_report
+        save_report(path, latest)
+    return reviewed
 
 
 @app.post("/api/streams/reports/{report_id}/retry", status_code=202)
