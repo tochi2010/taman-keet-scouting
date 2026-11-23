@@ -61,7 +61,7 @@ def test_synthetic_hive_tip_requires_two_stable_visible_states(tmp_path):
     path = tmp_path / "calibration.json"
     path.write_text(json.dumps(config), encoding="utf-8")
     result = analyze_clip(video_path, path, sample_fps=5)
-    assert result["status"] == "OBSERVATIONS_READY"
+    assert result["status"] == "NEEDS_REVIEW"  # La alianza azul no fue calibrada
     assert len(result["events"]) == 1
     assert result["events"][0]["team_number"] is None
     assert result["events"][0]["status"] == "needs_review"
