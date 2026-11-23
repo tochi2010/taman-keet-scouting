@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     twitch_client_id: str | None = None
     twitch_client_secret: str | None = None
     github_token: str | None = None
+    scout_email_enabled: bool = False
+    scout_email_address: str | None = None
+    scout_email_app_password: str | None = None
+    scout_email_recipient: str | None = None
+    scout_email_poll_seconds: int = 30
     recordings_dir: str = "recordings"
     exports_dir: str = "exports"
     max_workers: int = 1
