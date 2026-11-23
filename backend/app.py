@@ -63,6 +63,24 @@ def stop_stream(): return capture_service.stop()
 @app.get("/api/streams/status")
 def stream_status(): return capture_service.status()
 
+@app.get("/api/vision/live")
+def vision_live_status():
+    if capture_service.vision is None:
+        return {"active": False, "status": "NO_SIGNAL_CAPTURE", "model_ready": False}
+    return capture_service.vision.snapshot()
+
+
+@app.get("/api/vision/frame")
+def vision_live_frame():
+    worker = capture_service.vision
+    frame = worker.frame() if worker else None
+    if frame is None:
+        raise HTTPException(404, "Aún no hay fotograma de visión local del partido")
+    return Response(content=frame, media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
+
+
+
 @app.get("/api/streams/reports")
 def stream_reports(all_reports: bool = False):
     folder = ROOT / settings.recordings_dir
