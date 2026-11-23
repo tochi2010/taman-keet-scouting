@@ -112,6 +112,7 @@ def test_send_inbox_api_integration_and_duplicate(bridge, monkeypatch):
 
     request = []
     monkeypatch.setattr(bridge.scout_mail, "send", request.append)
+    monkeypatch.setattr(bridge, "work_images", lambda *_: [("fotogramas-marcador.jpg", b"mock-still")])
     path = mock_match(bridge)
     original = path.read_bytes()
     bridge.send_match(path)
@@ -120,7 +121,11 @@ def test_send_inbox_api_integration_and_duplicate(bridge, monkeypatch):
     assert len(request) == 1
     assert request[0]["To"] == "analyst@example.com"
     assert request[0]["Subject"] == f"TK-SCOUT-REQUEST {path.stem}"
-    assert list(request[0].iter_attachments())[0].get_payload(decode=True) == b"mock-binary-video"
+    video, still = list(request[0].iter_attachments())
+    assert video.get_payload(decode=True) == b"mock-binary-video"
+    assert still.get_content_type() == "image/jpeg"
+    assert still.get_filename() == "fotogramas-marcador.jpg"
+    assert still.get_payload(decode=True) == b"mock-still"
 
     message, payload = reply_for(path, request[0])
     monkeypatch.setattr(bridge.scout_mail, "replies", lambda: iter([("1", message)]))
@@ -132,6 +137,7 @@ def test_send_inbox_api_integration_and_duplicate(bridge, monkeypatch):
     client = TestClient(app)
     status = client.get("/api/email-bridge/status").json()["matches"][0]
     assert status["state"] == "ready"
+    assert status["evidenceSheets"] == 1
     assert all(status[key] for key in ("recordedAt", "sentAt", "waitingAt", "receivedAt", "validatedAt"))
     assert "token" not in status and "expectedSender" not in status
     summary = client.get("/api/streams/reports").json()[0]
