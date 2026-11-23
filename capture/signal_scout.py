@@ -247,7 +247,8 @@ def missing_match_fields(result):
 def submit_clip(clip, report, result, log):
     try:
         result["status"] = "ANALYZING"
-        result["analysis_stage"] = "Lectura general"
+        result["analysis_stage"] = "Visión local"
+        result["local_vision_progress"] = {"state": "RUNNING", "second": 0, "sampled_frames": 0}
         save_report(report, result)
         log(f"Iniciando análisis AI: {clip.name}")
         old_raw = result.get("raw_analysis")
@@ -260,11 +261,22 @@ def submit_clip(clip, report, result, log):
         # Failure or missing calibration must not block the existing AI pipeline.
         try:
             from capture.local_vision import analyze_clip
-            result["local_vision"] = analyze_clip(clip)
+            def local_progress(update):
+                result["local_vision_progress"] = update
+                save_report(report, result)
+
+            result["local_vision"] = analyze_clip(clip, progress=local_progress)
+            result["local_vision_progress"]["state"] = (
+                "SKIPPED" if result["local_vision"]["status"] == "CALIBRATION_REQUIRED" else "COMPLETED"
+            )
             save_report(report, result)
         except (OSError, ValueError, RuntimeError) as local_error:
             result["local_vision"] = {"status": "FAILED", "error": str(local_error), "events": []}
+            result["local_vision_progress"] = {"state": "FAILED"}
+            save_report(report, result)
             log(f"Visión local pendiente: {local_error}")
+        result["analysis_stage"] = "Lectura general"
+        save_report(report, result)
         duration = result["results_seconds"] - max(0, result["start_seconds"] - 1)
         # The clip is immutable. Its saved roster and scoreboard let a retry
         # resume the detailed review without spending quota on the overview.
