@@ -207,12 +207,17 @@ class LiveMatchVision:
                     self.state["model_reason"]=str(exc)[:160]
 
     def finish(self):
+        # Invalidate any in-flight frame work from the finishing match.
         with self.lock:
             result=self._safe_snapshot()
             result["active"]=False
             result["status"]="MATCH_FINISHED"
+            self.horn=None
             self.state["active"]=False
             self.state["status"]="MATCH_FINISHED"
+            while not self.queue.empty():
+                try: self.queue.get_nowait()
+                except queue.Empty: break
         return result
 
     def _safe_snapshot(self):
