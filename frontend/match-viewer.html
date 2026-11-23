@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Tamán Keet · Monitor de partido</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/match-viewer.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark">TK</span><span><small>TAMÁN KEET</small><strong>MONITOR DE PARTIDO · BIOBUZZ</strong></span></div>
+    <div class="nav-actions">
+      <a href="/" target="_blank" rel="noopener">Centro de captura</a>
+      <span id="connection" class="pill">Conectando…</span>
+    </div>
+  </header>
+  <main class="monitor-main">
+    <div class="monitor-hero">
+      <div>
+        <span class="eyebrow">UNA VENTANA POR MATCH · DATOS REALES</span>
+        <h1 id="match-title">Partido —</h1>
+        <p id="match-subtitle">Esperando información de captura…</p>
+      </div>
+      <span id="match-status" class="pill">Sin datos</span>
+    </div>
+    <div id="monitor-error" role="alert" class="monitor-alert" hidden></div>
+    <section class="monitor-layout">
+      <div class="monitor-primary">
+        <div class="monitor-card">
+          <div class="monitor-card-head">
+            <h2>Procesamiento local · OpenCV</h2>
+            <span id="local-stage" class="muted">Pendiente</span>
+          </div>
+          <div class="processed-frame">
+            <img id="local-frame" alt="Fotograma del clip con regiones HIVE calibradas; no son detecciones de robots" hidden>
+            <p id="local-placeholder" class="muted">La imagen procesada aparecerá cuando haya un clip disponible.</p>
+          </div>
+          <div class="monitor-meter" aria-label="Porcentaje real de fotogramas visitados">
+            <div id="local-meter-fill"></div>
+          </div>
+          <div class="metrics-inline">
+            <span id="sampled-counter">Fotogramas: —</span>
+            <span id="time-counter">Posición: —</span>
+            <span id="hive-counter">TIPs observados: —</span>
+            <span id="camera-counter">Cortes de cámara: —</span>
+          </div>
+          <small class="muted">Los rectángulos indican zonas calibradas, no identificaciones de robots. Los HIVE TIPs siguen pendientes de revisión.</small>
+        </div>
+        <div class="monitor-card">
+          <div class="monitor-card-head">
+            <h2>Video del partido</h2>
+            <span id="video-stage" class="muted">Esperando recorte</span>
+          </div>
+          <video id="match-video" controls preload="metadata" playsinline hidden></video>
+          <p id="video-placeholder" class="muted">El video se puede reproducir cuando termina el match y queda guardado el recorte.</p>
+          <p class="muted small-note">Haz clic en cualquier evento con hora para saltar a ese momento del video.</p>
+        </div>
+        <div class="monitor-card">
+          <div class="monitor-card-head"><h2>Eventos detectados</h2><span class="muted">Observaciones · sin inventar puntos</span></div>
+          <div id="events" class="event-list"><p class="muted">Todavía no hay eventos locales registrados.</p></div>
+        </div>
+      </div>
+      <div class="monitor-secondary">
+        <div class="monitor-card">
+          <h2>Etapas del análisis</h2>
+          <p id="analysis-stage" class="live-stage">En espera</p>
+          <ol id="analysis-steps" class="analysis-steps"></ol>
+          <p id="last-updated" class="muted small-note"></p>
+        </div>
+        <div class="monitor-card">
+          <h2>Alianzas y marcador</h2>
+          <div class="alliances">
+            <div class="alliance red"><strong>ROJA</strong><span id="red-teams">—</span><span id="red-score">—</span><small id="red-score-source"></small></div>
+            <div class="alliance blue"><strong>AZUL</strong><span id="blue-teams">—</span><span id="blue-score">—</span><small id="blue-score-source"></small></div>
+          </div>
+          <p class="muted small-note">Puntajes de IA ≠ resultado oficial. Los puntos de alianza no se atribuyen automáticamente a robots individuales.</p>
+        </div>
+        <div class="monitor-card">
+          <h2>Revisión en la nube</h2>
+          <p id="nim-status" class="muted">NVIDIA NIM: pendiente</p>
+          <p id="nim-local-status" class="muted">Revisión local: pendiente</p>
+          <p class="muted small-note">Abrir esta ventana no hace consultas adicionales a NVIDIA; solo lee el estado guardado.</p>
+        </div>
+        <div class="monitor-card">
+          <h2>Pasadas y campos pendientes</h2>
+          <div id="phase-windows" class="phase-list"></div>
+          <details><summary id="pending-title">Campos pendientes</summary><ul id="pending-fields"></ul></details>
+        </div>
+        <div class="monitor-card">
+          <a id="report-link" class="report-link" href="#" target="_blank" rel="noopener">Ver JSON con evidencias</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="/static/match-viewer.js" defer></script>
+</body>
+</html>
