@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import datetime
 from backend.config import ROOT, settings
 from capture.signal_scout import PROFILE, SignalScout, monitor, segment_command
+from capture.live_match_vision import LiveMatchVision
 
 class CaptureService:
     def __init__(self):
@@ -20,6 +21,7 @@ class CaptureService:
         self.preview = None
         self.signal_mode = False
         self.detector = None
+        self.vision: LiveMatchVision | None = None
 
     def log(self, message: str):
         self.logs.append({"time": datetime.now().isoformat(timespec="seconds"), "message": message})
@@ -39,6 +41,9 @@ class CaptureService:
             raise RuntimeError("Falta calibrar la trompeta y el marcador")
         detector = SignalScout() if signal_mode else None
         self.detector = detector
+        if self.vision:
+            self.vision.stop()
+        self.vision = LiveMatchVision() if signal_mode else None
         name = "".join(ch for ch in name if ch.isalnum() or ch in "-_")[:60] or "live"
         output = ROOT / settings.recordings_dir / f"{name}_{datetime.now():%Y%m%d_%H%M%S}.ts"
         self.signal_mode = signal_mode
@@ -66,7 +71,9 @@ class CaptureService:
                 try:
                     monitor(self.ffmpeg, Path(scratch.name), detector, url, self.log,
                             on_clip=lambda clip: setattr(self, "output", clip),
-                            on_preview=lambda frame: setattr(self, "preview", frame), event=event)
+                            on_preview=lambda frame: setattr(self, "preview", frame), event=event,
+                            on_segment=self.vision.submit,
+                            on_match_summary=self.vision.finish)
                 except Exception as exc:
                     self.log(f"Detector detenido: {exc}")
                     if self.process.poll() is None:
@@ -76,6 +83,8 @@ class CaptureService:
                         self.ffmpeg.wait()
                 finally:
                     self.preview = None
+                    if self.vision:
+                        self.vision.stop()
                     scratch.cleanup()
             self.log("Escuchando trompeta y buscando resultados en este equipo.")
             self.detector_thread = threading.Thread(target=work, daemon=True)
@@ -97,6 +106,6 @@ class CaptureService:
         status = ("LISTENING" if self.signal_mode else "RECORDING") if active else "IDLE"
         if active and self.detector and self.detector.playing_since is not None:
             status = "IN_MATCH"
-        return {"active": active, "status": status, "url": self.url, "output": self.display_path(self.output), "bytes": size, "started_at": self.started_at.isoformat() if self.started_at else None, "logs": list(self.logs), "preview_ready": bool(self.preview or size)}
+        return {"active": active, "status": status, "url": self.url, "output": self.display_path(self.output), "bytes": size, "started_at": self.started_at.isoformat() if self.started_at else None, "logs": list(self.logs), "preview_ready": bool(self.preview or size), "vision": self.vision.snapshot() if self.vision else None}
 
 capture_service = CaptureService()
