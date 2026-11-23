@@ -18,7 +18,7 @@ import {
 import { validateMatchEntry, type MatchEntry } from '../lib/db'
 import { compressMatch } from '../lib/qr'
 import { QrCode } from './QrCode'
-import { importAiMatches } from '../lib/aiBridge'
+import { importAiMatches, pipelineSourceLabel } from '../lib/aiBridge'
 import { GmailPipeline } from './GmailPipeline'
 
 const QrScanner = lazy(() => import('./QrScanner').then((m) => ({ default: m.QrScanner })))
@@ -260,8 +260,8 @@ export function MatchList() {
             const confirming = delId === m.id
             const meta = [
               m.scoutName || '—',
-              ...(m.pipeline && !m.scoutName.startsWith(m.pipeline.source === 'gmail' ? 'Gmail ·' : 'Gemini API ·')
-                ? [`Análisis ${m.pipeline.source === 'gmail' ? 'Gmail' : 'Gemini API'} · revisión pendiente`] : []),
+              ...(m.pipeline && !m.scoutName.startsWith(`${pipelineSourceLabel[m.pipeline.source]} ·`)
+                ? [`Análisis ${pipelineSourceLabel[m.pipeline.source]} · revisión pendiente`] : []),
               side ? `Alianza ${side === 'red' ? 'roja' : 'azul'}` : 'Sin alianza',
               ...(hasPoints && !m.pipeline ? [`${ptsOf(m)} pts`] : []),
             ].join(' · ')

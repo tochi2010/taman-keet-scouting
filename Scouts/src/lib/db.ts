@@ -1,6 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { GameConfig } from '../types/gameConfig'
 
+export type PipelineSource = 'gmail' | 'gemini' | 'work'
+
 export interface MatchEntry {
   id: string
   gameId: string
@@ -8,7 +10,7 @@ export interface MatchEntry {
   teamNumber: string
   alliance?: 'red' | 'blue'
   scoutName: string
-  pipeline?: { reportId: string; source: 'gmail' | 'gemini'; pending: string[]; confidence?: number; importedAt?: number }
+  pipeline?: { reportId: string; source: PipelineSource; pending: string[]; confidence?: number; importedAt?: number }
   createdAt: number
   /** field id -> value (number | boolean | string) */
   values: Record<string, number | boolean | string>

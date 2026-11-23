@@ -1,4 +1,8 @@
-import type { MatchEntry, PitReport } from './db'
+import type { MatchEntry, PipelineSource, PitReport } from './db'
+
+export const pipelineSourceLabel: Record<PipelineSource, string> = {
+  gmail: 'Gmail', gemini: 'Gemini API', work: 'ChatGPT Work',
+}
 
 type BackendObservation = {
   team_number?: number | null
@@ -23,7 +27,7 @@ type BackendMatch = {
 
 const API = import.meta.env.VITE_SCOUT_API ?? (import.meta.env.DEV ? '/ai-api' : '')
 
-type CaptureSummary = { id: string; status: string; pendingFields?: string[]; resultSource?: 'gmail' | 'gemini' }
+type CaptureSummary = { id: string; status: string; pendingFields?: string[]; resultSource?: PipelineSource }
 type CaptureRobot = Record<string, unknown> & {
   teamNumber: unknown
   evidence?: Record<string, number[]>
@@ -31,7 +35,7 @@ type CaptureRobot = Record<string, unknown> & {
 }
 type CaptureReport = {
   source: string
-  result_source?: 'gmail' | 'gemini' | null
+  result_source?: PipelineSource | null
   reviewed_analysis?: CaptureReport['analysis']
   nvidia_review?: { status?: string; model?: string }
   official_review?: {
@@ -75,7 +79,7 @@ async function importCaptureReports() {
     const report = await fetchAi<CaptureReport>(reportPath + '?compact=true').catch(() => null)
     if (!report) continue
     const { source, official_review: official, nvidia_review: nvidia, result_source: pipelineSource } = report
-    const origin = pipelineSource === 'gmail' ? 'Gmail' : pipelineSource === 'gemini' ? 'Gemini API' :
+    const origin = pipelineSource ? pipelineSourceLabel[pipelineSource] :
       nvidia?.status === 'COMPLETED' ? 'Gemini + NVIDIA' : 'Gemini'
     const analysis = report.reviewed_analysis ?? report.analysis
     if (!analysis || !source || analysis.matchNumber == null) continue
@@ -272,7 +276,7 @@ export type PipelineMatch = {
   resultError?: string
   fallbackStartedAt?: string
   fallbackCompletedAt?: string
-  source?: 'gmail' | 'gemini'
+  source?: PipelineSource
   canRetry?: boolean
   retryAt?: number
   attempts: number
