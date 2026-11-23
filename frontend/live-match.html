@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tamán Keet · Partido en directo</title>
+<link rel="stylesheet" href="/static/styles.css">
+<style>
+.live-layout{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(260px,.8fr);gap:14px}
+.live-video{background:#050607;border-radius:14px;border:1px solid #4a3925;min-height:350px;display:grid;place-items:center;overflow:hidden}
+.live-video img{width:100%;max-height:80vh;object-fit:contain}
+.live-meta{display:grid;gap:10px;align-content:start}
+.live-meta div{padding:15px;border:1px solid #4a3925;border-radius:12px;background:#1b140e}
+.live-meta strong,.live-meta span{display:block}
+.live-meta span{color:#cdb99a;font-size:.85rem}
+@media(max-width:850px){.live-layout{grid-template-columns:1fr}}
+</style></head>
+<body><nav class="topbar"><div class="brand"><span class="brand-mark">TK</span><span><small>TAMÁN KEET</small><strong>BIOBUZZ · PARTIDO EN DIRECTO</strong></span></div><span id="state" class="pill">Esperando transmisión</span></nav>
+<main style="max-width:1460px">
+<header class="hero" style="min-height:130px"><div><span class="eyebrow">VISIÓN LOCAL · SIN GASTO DE NIM</span><h1 style="font-size:2.6rem">Partido en curso</h1><p id="hint">Esperando trompeta de inicio y primer segmento procesado.</p></div></header>
+<section class="live-layout"><div class="live-video"><img id="frame" alt="Fotograma procesado del partido" hidden><p id="placeholder" class="muted">Todavía no hay fotogramas del match.</p></div>
+<div class="live-meta">
+<div><span>Detector</span><strong id="detector">—</strong><small id="ready" class="muted">Sin pesos entrenados no se identifican robots.</small></div>
+<div><span>Segundos del match analizados</span><strong id="second">—</strong></div>
+<div><span>Fotogramas procesados</span><strong id="frames">—</strong></div>
+<div><span>Robots detectados en el último fotograma</span><strong id="robots">—</strong></div>
+<div><span>Latencia de inferencia por fotograma</span><strong id="latency">—</strong></div>
+<div><span>Segmentos descartados por atraso</span><strong id="drops">—</strong></div>
+<div><span>Cortes de cámara</span><strong id="cuts">—</strong></div>
+<div><span>IDs temporales, sin equivalencia confirmada a equipos</span><strong id="ids">—</strong></div>
+</div></section>
+<p class="muted" style="margin-top:15px">El partido se procesa por segmentos cerrados de aproximadamente 2 segundos. Si no hay un YOLO BIOBUZZ validado, solo verás contornos de movimiento. La puntuación individual no se deduce de este monitor.</p>
+</main><script src="/static/live-match.js" defer></script></body></html>
