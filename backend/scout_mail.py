@@ -18,6 +18,10 @@ TLS = ssl.create_default_context()
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 
 
+def recipient_address():
+    return settings.scout_email_recipient or settings.scout_email_address or ""
+
+
 def oauth_configured():
     return all((settings.scout_gmail_client_id, settings.scout_gmail_client_secret,
                 settings.scout_gmail_refresh_token))
@@ -68,12 +72,29 @@ def gmail_api():
         yield client
 
 
+def _imap_reply_folder(imap, single_mailbox):
+    if single_mailbox:
+        status, folders = imap.list()
+        if status == "OK":
+            for entry in folders:
+                if not isinstance(entry, bytes):
+                    continue
+                flags, _, rest = entry.partition(b") ")
+                if b"\\All" in flags.removeprefix(b"(").split():
+                    _, _, mailbox = rest.partition(b" ")
+                    if mailbox:
+                        return mailbox.decode("ascii")
+    return "INBOX"
+
+
 def replies():
     """Read by provider ID without changing read state in the user's mailbox."""
+    single_mailbox = recipient_address().casefold() == (settings.scout_email_address or "").casefold()
     if oauth_configured():
+        scope = "{in:inbox in:sent}" if single_mailbox else "in:inbox"
         with gmail_api() as client:
             recent = client.get("messages", params={
-                "q": "in:inbox newer_than:14d subject:TK-SCOUT-RESULT",
+                "q": f"{scope} newer_than:14d subject:TK-SCOUT-RESULT",
                 "maxResults": MAX_MESSAGES,
             }).raise_for_status().json()
             for item in recent.get("messages", []):
@@ -88,7 +109,9 @@ def replies():
         return
     with imaplib.IMAP4_SSL("imap.gmail.com", 993, timeout=30, ssl_context=TLS) as imap:
         imap.login(settings.scout_email_address, settings.scout_email_app_password)
-        imap.select("INBOX", readonly=True)
+        status, _ = imap.select(_imap_reply_folder(imap, single_mailbox), readonly=True)
+        if status != "OK":
+            raise RuntimeError("Gmail no pudo abrir el buzón de respuestas")
         since = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%d-%b-%Y")
         status, result = imap.uid("search", None, "SINCE", since, "SUBJECT", "TK-SCOUT-RESULT")
         if status != "OK":

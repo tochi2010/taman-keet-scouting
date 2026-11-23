@@ -243,12 +243,15 @@ def test_fallback_uses_one_configured_gemini_call_and_persists_result(bridge, mo
     assert analysis["robots"][0]["teleopTips"] == 0
 
 
-def test_gmail_oauth_transport(bridge, monkeypatch):
+@pytest.mark.parametrize("single_mailbox", [False, True])
+def test_gmail_oauth_transport(bridge, monkeypatch, single_mailbox):
     import base64
     from email import message_from_bytes, policy
 
     import httpx
 
+    if single_mailbox:
+        monkeypatch.setattr(bridge.settings, "scout_email_recipient", None)
     for key in ("client_id", "client_secret", "refresh_token"):
         monkeypatch.setattr(bridge.settings, f"scout_gmail_{key}", f"mock-{key}")
     sent = []
@@ -268,6 +271,8 @@ def test_gmail_oauth_transport(bridge, monkeypatch):
             sent.append(message_from_bytes(base64.urlsafe_b64decode(raw), policy=policy.default))
             return httpx.Response(200, json={"id": "outbound"})
         if tail == "messages":
+            scope = "{in:inbox in:sent}" if single_mailbox else "in:inbox"
+            assert request.url.params["q"] == f"{scope} newer_than:14d subject:TK-SCOUT-RESULT"
             return httpx.Response(200, json={"messages": [{"id": "inbound"}]})
         assert tail == "messages/inbound"
         if request.url.params["format"] == "metadata":
@@ -279,7 +284,26 @@ def test_gmail_oauth_transport(bridge, monkeypatch):
     path = mock_match(bridge)
     bridge.send_match(path)
     assert len(sent) == 1
+    expected_recipient = "recorder@example.com" if single_mailbox else "analyst@example.com"
+    assert sent[0]["To"] == expected_recipient
     message, _ = reply_for(path, sent[0])
+    if single_mailbox:
+        message.replace_header("From", expected_recipient)
+        assert not bridge._ingest("outgoing-request", sent[0])
     inbox.append(message.as_bytes(policy=policy.SMTP))
     assert bridge.poll_replies() == 1
     assert bridge.poll_replies() == 0
+
+
+def test_imap_single_mailbox_uses_localized_all_mail():
+    from imaplib import IMAP4_SSL
+    from unittest.mock import Mock
+
+    from backend.scout_mail import _imap_reply_folder
+
+    imap = Mock(spec=IMAP4_SSL)
+    imap.list.return_value = ("OK", [b'(\\All \\HasNoChildren) "/" "[Gmail]/Todos"'])
+    assert _imap_reply_folder(imap, True) == '"[Gmail]/Todos"'
+    assert _imap_reply_folder(imap, False) == "INBOX"
+    imap.list.return_value = ("NO", [])
+    assert _imap_reply_folder(imap, True) == "INBOX"

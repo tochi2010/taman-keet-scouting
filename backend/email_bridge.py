@@ -52,9 +52,9 @@ def now():
 
 def enabled() -> bool:
     source = settings.scout_email_address or ""
-    recipient = settings.scout_email_recipient or ""
+    recipient = scout_mail.recipient_address()
     return bool(settings.scout_email_enabled and _ADDRESS.fullmatch(source)
-                and _ADDRESS.fullmatch(recipient) and source.casefold() != recipient.casefold()
+                and _ADDRESS.fullmatch(recipient)
                 and (scout_mail.oauth_configured() or settings.scout_email_app_password))
 
 
@@ -163,7 +163,7 @@ def _message(job, attachment):
     report_id = job["id"]
     message = EmailMessage()
     message["From"] = settings.scout_email_address
-    message["To"] = settings.scout_email_recipient
+    message["To"] = scout_mail.recipient_address()
     message["Subject"] = f"TK-SCOUT-REQUEST {report_id}"
     message["Message-ID"] = f"<{report_id}@{settings.scout_email_address.split('@')[1]}>"
     message.set_content(
@@ -211,7 +211,7 @@ def send_match(path: Path):
         if not job or job["state"] != "queued" or job.get("retryAt", 0) > time.time():
             return
         if not enabled():
-            _write(job, state="error", error="Configura dos cuentas Gmail y las credenciales del puente.",
+            _write(job, state="error", error="Configura la dirección Gmail y las credenciales del puente.",
                    errorAt=now(), canRetry=True)
             return
         _write(job, state="preparing", attempts=job["attempts"] + 1, error=None)
@@ -225,7 +225,7 @@ def send_match(path: Path):
             attachment = _video_under_limit(video, Path(temp), duration)
             message = _message(job, attachment)
             with _guard:
-                _write(job, state="submitting", expectedSender=settings.scout_email_recipient.casefold())
+                _write(job, state="submitting", expectedSender=str(message["To"]).casefold())
             submitting = True
             scout_mail.send(message)
         with _guard:
