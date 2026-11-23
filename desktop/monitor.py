@@ -23,6 +23,7 @@ import numpy as np
 from capture.visual_debug import LocalVisualDebugger
 
 BACKEND_FRAME = "http://127.0.0.1:8000/api/streams/frame"
+BACKEND_VISION_FRAME = "http://127.0.0.1:8000/api/vision/frame"
 DISPLAY_WIDTH = 980
 TARGET_FPS = 8
 
@@ -69,10 +70,21 @@ class FrameSource:
             while not stop_event.is_set():
                 started = time.monotonic()
                 try:
-                    request = Request(BACKEND_FRAME + "?ts=" + str(time.time_ns()),
-                                      headers={"Cache-Control": "no-store"})
-                    with urlopen(request, timeout=2) as response:
-                        data = response.read(4 * 1024 * 1024 + 1)
+                    # Prefer the frame already processed by the backend's
+                    # live robot detector. Fallback is unmodified stream preview.
+                    data = None
+                    for endpoint in (BACKEND_VISION_FRAME, BACKEND_FRAME):
+                        try:
+                            request = Request(endpoint + "?ts=" + str(time.time_ns()),
+                                              headers={"Cache-Control": "no-store"})
+                            with urlopen(request, timeout=2) as response:
+                                data = response.read(4 * 1024 * 1024 + 1)
+                            break
+                        except HTTPError as exc:
+                            if exc.code != 404 or endpoint == BACKEND_FRAME:
+                                raise
+                    if data is None:
+                        raise ValueError("Aún no hay fotograma procesado")
                     if len(data) > 4 * 1024 * 1024:
                         raise ValueError("Fotograma del backend demasiado grande")
                     frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -224,7 +236,7 @@ class DesktopMonitor:
         self.debugger.reset()
         self.feed.start("LIVE")
         self.latest_frame = None
-        self.source_var.set("Fuente: vista previa de Captura AI · sin llamadas NVIDIA")
+        self.source_var.set("Fuente: visión local durante match, o vista previa sin detección si aún no comienza")
         self.status_var.set("Esperando fotogramas del backend local. Inicia un stream en Captura AI.")
 
     def choose_file(self):
