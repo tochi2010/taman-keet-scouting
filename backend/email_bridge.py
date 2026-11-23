@@ -13,7 +13,6 @@ import re
 import smtplib
 import subprocess
 import threading
-import time
 from email.message import EmailMessage
 from email.utils import parseaddr
 from pathlib import Path
@@ -22,7 +21,7 @@ from backend.config import ROOT, settings
 from capture.signal_scout import save_report
 
 LOG = logging.getLogger(__name__)
-_SUBJECT = re.compile(r"TK-SCOUT-RESULT\\s+(partido_[a-f0-9]{12})", re.I)
+_SUBJECT = re.compile(r"TK-SCOUT-RESULT\s+(partido_[a-f0-9]{12})", re.I)
 _worker: threading.Thread | None = None
 _stop = threading.Event()
 _guard = threading.Lock()
@@ -288,7 +287,7 @@ def start_bridge():
     for path in sorted((ROOT / settings.recordings_dir).glob("partido_*.json")):
         try:
             bridge = json.loads(path.read_text(encoding="utf-8")).get("email_bridge") or {}
-            if not bridge.get("sent") and path.with_suffix(".mp4").is_file():
+            if bridge.get("state") == "SENDING" and not bridge.get("sent") and path.with_suffix(".mp4").is_file():
                 dispatch_match(path)
         except (OSError, ValueError):
             LOG.exception("Could not recover mail dispatch %s", path)
