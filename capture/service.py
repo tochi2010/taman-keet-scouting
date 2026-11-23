@@ -65,6 +65,8 @@ class CaptureService:
             def work():
                 try:
                     monitor(self.ffmpeg, Path(scratch.name), detector, url, self.log,
+                            send_ai=not settings.scout_email_enabled,
+                            email_handoff=settings.scout_email_enabled,
                             on_clip=lambda clip: setattr(self, "output", clip),
                             on_preview=lambda frame: setattr(self, "preview", frame), event=event)
                 except Exception as exc:

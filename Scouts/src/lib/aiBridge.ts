@@ -21,9 +21,9 @@ type BackendMatch = {
   observations?: BackendObservation[]
 }
 
-const API = import.meta.env.VITE_SCOUT_API ?? '/ai-api'
+const API = import.meta.env.VITE_SCOUT_API ?? (import.meta.env.DEV ? '/ai-api' : '')
 
-type CaptureSummary = { id: string; status: string; pendingFields?: string[] }
+type CaptureSummary = { id: string; status: string; pendingFields?: string[]; resultSource?: 'gmail' | 'gemini' }
 type CaptureRobot = Record<string, unknown> & {
   teamNumber: unknown
   evidence?: Record<string, number[]>
@@ -31,6 +31,7 @@ type CaptureRobot = Record<string, unknown> & {
 }
 type CaptureReport = {
   source: string
+  result_source?: 'gmail' | 'gemini' | null
   reviewed_analysis?: CaptureReport['analysis']
   nvidia_review?: { status?: string; model?: string }
   official_review?: {
@@ -57,8 +58,8 @@ const robotFields = [
   'endPark', 'driverSkill', 'robotSpeed',
 ] as const
 
-async function fetchAi<T>(path: string): Promise<T> {
-  const response = await fetch(`${API}${path}`)
+async function fetchAi<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(`${API}${path}`, { cache: 'no-store', ...options })
   if (!response.ok) throw new Error(`Backend AI ${response.status}`)
   return await response.json() as T
 }
@@ -67,11 +68,15 @@ async function importCaptureReports() {
   const summaries = await fetchAi<CaptureSummary[]>('/api/streams/reports?all_reports=true')
   const entries = new Map<string, MatchEntry>()
   const pits = new Map<number, PitReport>()
-  for (const summary of summaries) {
+  const ordered = summaries.slice().sort((a, b) => Number(Boolean(b.resultSource)) - Number(Boolean(a.resultSource)))
+  for (const summary of ordered) {
     if (!['NEEDS_REVIEW', 'INCOMPLETE'].includes(summary.status)) continue
     const reportPath = `/api/streams/reports/${encodeURIComponent(summary.id)}`
-    const report = await fetchAi<CaptureReport>(reportPath + '?compact=true')
-    const { source, official_review: official, nvidia_review: nvidia } = report
+    const report = await fetchAi<CaptureReport>(reportPath + '?compact=true').catch(() => null)
+    if (!report) continue
+    const { source, official_review: official, nvidia_review: nvidia, result_source: pipelineSource } = report
+    const origin = pipelineSource === 'gmail' ? 'Gmail' : pipelineSource === 'gemini' ? 'Gemini API' :
+      nvidia?.status === 'COMPLETED' ? 'Gemini + NVIDIA' : 'Gemini'
     const analysis = report.reviewed_analysis ?? report.analysis
     if (!analysis || !source || analysis.matchNumber == null) continue
     const matchNumber = String(analysis.matchNumber).trim()
@@ -146,7 +151,7 @@ async function importCaptureReports() {
         autoLaunched: 'CELL en Auto', autoTips: 'HIVE TIPs en Auto', teleopLaunched: 'CELL en TeleOp',
         teleopTips: 'HIVE TIPs en TeleOp', gardenElements: 'GARDEN', flowerElements: 'FLOWERS',
       }
-      const incomplete = Object.entries(robot?.count_coverage ?? {}).flatMap(([field, coverage]) => {
+      const incomplete = Object.entries<NonNullable<CaptureRobot['count_coverage']>[string]>(robot?.count_coverage ?? {}).flatMap(([field, coverage]) => {
         if (!countLabels[field] || values[field] !== undefined || coverage.reviewed === coverage.required) return []
         const observed = coverage.observed === null ? '' : `, conteo parcial ${coverage.observed}`
         return [`${countLabels[field]}: ${coverage.reviewed}/${coverage.required} tramos con evidencia${observed}`]
@@ -154,8 +159,8 @@ async function importCaptureReports() {
       const pending = (summary.pendingFields ?? []).filter(field => field.startsWith(`${team} · `))
         .map(field => field.slice(String(team).length + 3))
       values.notes = [
-        `Gemini${nvidia?.status === 'COMPLETED' ? ' + NVIDIA NIM' : ''} · alianza ${isRed ? 'roja' : 'azul'} · pendiente de revisión`,
-        robot?.evidence?.notes?.length && typeof robot.notes === 'string' ? robot.notes : null,
+        `${origin} · alianza ${isRed ? 'roja' : 'azul'} · pendiente de revisión`,
+        (pipelineSource || robot?.evidence?.notes?.length) && typeof robot?.notes === 'string' ? robot.notes : null,
         typeof values.autoLaunched === 'number' ? `Lanzamientos registrados en Auto: ${values.autoLaunched}.` : null,
         typeof values.teleopLaunched === 'number' ? `Lanzamientos registrados en TeleOp: ${values.teleopLaunched}.` : null,
         typeof values.endPark === 'boolean' ? (values.endPark ? 'Registró PARK al final.' : 'Terminó sin PARK acreditado.') : null,
@@ -168,7 +173,11 @@ async function importCaptureReports() {
       entries.set(id, {
         id, gameId: 'ftc-biobuzz-2026', matchNumber, teamNumber: String(team),
         alliance: isRed ? 'red' : 'blue',
-        scoutName: nvidia?.status === 'COMPLETED' ? 'Gemini + NVIDIA · revisión pendiente' : 'Gemini · revisión pendiente', createdAt: Date.now(), values,
+        scoutName: `${origin} · revisión pendiente`, createdAt: Date.now(), values,
+        pipeline: pipelineSource ? {
+          reportId: summary.id, source: pipelineSource, pending: robotFields.filter(field => values[field] === undefined),
+          confidence: typeof robot?.confidence === 'number' ? robot.confidence : undefined,
+        } : undefined,
       })
     }
   }
@@ -180,13 +189,7 @@ function valueOf(value: BackendObservation['value']): number | boolean | string 
   try { return JSON.parse(value) as number | boolean | string } catch { return value }
 }
 
-function numberOf(value: BackendObservation['value']): number {
-  const parsed = valueOf(value)
-  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : 0
-}
-
-export async function importAiMatches() {
-  const capturedEntries = await importCaptureReports()
+async function importObservations() {
   const response = await fetch(`${API}/api/matches`)
   if (!response.ok) throw new Error(`Backend AI ${response.status}`)
   const matches = await response.json() as BackendMatch[]
@@ -209,17 +212,17 @@ export async function importAiMatches() {
       for (const observation of own) {
         const action = observation.action_type.toUpperCase()
         const phase = (observation.phase ?? '').toUpperCase()
-        const n = numberOf(observation.value)
         const raw = valueOf(observation.value)
+        const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : null
         if (action === 'LEAVE' && typeof raw === 'boolean') values.autoLeave = raw
         else if (action === 'PARK' && typeof raw === 'boolean') values[phase === 'AUTO' || phase === 'AUTONOMOUS' ? 'autoPark' : 'endPark'] = raw
         else if (action === 'END_PARK' && typeof raw === 'boolean') values.endPark = raw
-        else if (action === 'HIVE_TIP' && typeof raw === 'number') values[phase === 'AUTO' || phase === 'AUTONOMOUS' ? 'autoTips' : 'teleopTips'] = n
-        else if (action === 'LAUNCH_ATTEMPT' && typeof raw === 'number') values[phase === 'AUTO' || phase === 'AUTONOMOUS' ? 'autoLaunched' : 'teleopLaunched'] = n
-        else if (action === 'GARDEN' && typeof raw === 'number') values.gardenElements = n
-        else if (action === 'LAUNCH_ACCURACY') values.launchAccuracy = Math.max(0, Math.min(5, n))
+        else if (action === 'HIVE_TIP' && n !== null) values[phase === 'AUTO' || phase === 'AUTONOMOUS' ? 'autoTips' : 'teleopTips'] = n
+        else if (action === 'LAUNCH_ATTEMPT' && n !== null) values[phase === 'AUTO' || phase === 'AUTONOMOUS' ? 'autoLaunched' : 'teleopLaunched'] = n
+        else if (action === 'GARDEN' && n !== null) values.gardenElements = n
+        else if (action === 'LAUNCH_ACCURACY' && n !== null) values.launchAccuracy = Math.max(1, Math.min(5, n))
         else if (action === 'DEFENSE' && typeof raw === 'boolean') values.defensePlayed = raw
-        else if (action === 'FLOWERS' && typeof raw === 'number') values.flowerElements = n
+        else if (action === 'FLOWERS' && n !== null) values.flowerElements = n
         else if (action === 'NECTAR' && typeof raw === 'boolean') values.flowerNectar = raw
         const confidence = observation.confidence == null ? '' : ` (${Math.round(observation.confidence * 100)}%)`
         notes.push(`${action}${confidence}`)
@@ -236,5 +239,53 @@ export async function importAiMatches() {
       })
     }
   }
-  return { matches: [...capturedEntries.matches, ...entries], pits: capturedEntries.pits }
+  return entries
+}
+
+export async function importAiMatches() {
+  const [captures, observations] = await Promise.allSettled([importCaptureReports(), importObservations()])
+  if (captures.status === 'rejected' && observations.status === 'rejected') throw captures.reason
+  return {
+    matches: [
+      ...(captures.status === 'fulfilled' ? captures.value.matches : []),
+      ...(observations.status === 'fulfilled' ? observations.value : []),
+    ],
+    pits: captures.status === 'fulfilled' ? captures.value.pits : [],
+  }
+}
+
+export type PipelineMatch = {
+  id: string
+  matchNumber?: string
+  state: string
+  recordedAt: string
+  videoVerifiedAt?: string
+  sentAt?: string
+  waitingAt?: string
+  receivedAt?: string
+  validatedAt?: string
+  error?: string
+  errorAt?: string
+  replyError?: string
+  replyErrorAt?: string
+  fallbackError?: string
+  resultError?: string
+  fallbackStartedAt?: string
+  fallbackCompletedAt?: string
+  source?: 'gmail' | 'gemini'
+  canRetry?: boolean
+  retryAt?: number
+  attempts: number
+}
+
+export function getGmailPipeline() {
+  return fetchAi<{
+    enabled: boolean; configured: boolean; lastPollAt?: string; pollError?: string; matches: PipelineMatch[]
+  }>('/api/email-bridge/status')
+}
+
+export function retryGmailMatch(id: string) {
+  return fetchAi(`/api/email-bridge/${encodeURIComponent(id)}/retry`, {
+    method: 'POST', headers: { 'X-Scout-Action': 'retry-email' },
+  })
 }

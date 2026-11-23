@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     scout_email_app_password: str | None = None
     scout_email_recipient: str | None = None
     scout_email_poll_seconds: int = 30
+    scout_gmail_client_id: str | None = None
+    scout_gmail_client_secret: str | None = None
+    scout_gmail_refresh_token: str | None = None
+    scout_email_fallback_minutes: int = 0
+    scout_email_fallback_model: str = "gemini-3.5-flash-lite"
+    scout_email_fallback_daily_limit: int = 3
     recordings_dir: str = "recordings"
     exports_dir: str = "exports"
     max_workers: int = 1

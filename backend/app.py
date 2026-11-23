@@ -2,11 +2,12 @@ import json, math, re, shutil, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from .config import ROOT, settings
+from . import email_bridge
 from .db import connect, init_db, rows
 from .schemas import EventCreate, MatchCreate, ObservationCreate, ReviewResolve
 from .analytics import team_rankings
@@ -14,11 +15,14 @@ from .exporter import export_all
 from .match_monitor import build_match_monitor
 from integrations.ftcscout import discover_todays_events
 from capture.service import capture_service
-from capture.signal_scout import missing_match_fields, resume_pending_analyses, schedule_clip
+from capture.signal_scout import match_number, missing_match_fields, resume_pending_analyses, schedule_clip, valid_roster
 
 app = FastAPI(title="Taman Keet AI Scout", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/static", StaticFiles(directory=str(ROOT / "frontend")), name="static")
+scouts_dist = ROOT / "Scouts" / "dist"
+if (scouts_dist / "index.html").is_file():
+    app.mount("/scouts", StaticFiles(directory=scouts_dist, html=True), name="scouts")
 
 def now(): return datetime.now(timezone.utc).isoformat()
 def one(sql, params=()):
@@ -29,8 +33,12 @@ def one(sql, params=()):
 def startup():
     init_db()
     resume_pending_analyses(capture_service.log)
-    from .email_bridge import start_bridge
-    start_bridge()
+    email_bridge.start_bridge()
+
+
+@app.on_event("shutdown")
+def shutdown():
+    email_bridge.stop_bridge()
 
 @app.get("/", response_class=HTMLResponse)
 def home(): return (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
@@ -44,8 +52,32 @@ def status():
 
 @app.get("/api/email-bridge/status")
 def email_bridge_status():
-    from .email_bridge import enabled
-    return {"enabled": enabled(), "configured": bool(settings.scout_email_address and settings.scout_email_recipient), "mode": "gmail-smtp-imap-json", "notice": "ChatGPT Work event task must be configured separately."}
+    return email_bridge.pipeline_status()
+
+
+@app.post("/api/email-bridge/{report_id}/retry", status_code=202)
+def email_bridge_retry(report_id: str, x_scout_action: str = Header(default="")):
+    if x_scout_action != "retry-email":
+        raise HTTPException(403, "Falta la cabecera de acción")
+    try:
+        queued = email_bridge.retry(report_id)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(404, "Informe no encontrado") from exc
+    if not queued:
+        raise HTTPException(409, "El envío no se puede reintentar de forma segura")
+    return {"queued": True}
+
+
+def _importable_report(report, report_id):
+    analysis, source = email_bridge.result_for(report_id)
+    if not analysis or not analysis.get("matchNumber") or not valid_roster(analysis):
+        return report
+    previous = report.get("reviewed_analysis") or report.get("analysis") or {}
+    same_roster = (valid_roster(previous) and str(match_number(previous.get("matchNumber"))) == analysis["matchNumber"]
+                   and all(set(previous[key]) == set(analysis[key]) for key in ("redTeams", "blueTeams")))
+    return {**report, "reviewed_analysis": analysis, "status": "NEEDS_REVIEW",
+            "official_review": report.get("official_review") if same_roster else None,
+            "result_source": source}
 
 
 @app.get("/api/providers")
@@ -78,10 +110,10 @@ def stream_reports(all_reports: bool = False):
     paths = sorted(folder.glob("partido_*.json"), key=lambda file: file.stat().st_mtime, reverse=True)
     for path in paths if all_reports else paths[:20]:
         try:
-            report = json.loads(path.read_text(encoding="utf-8"))
+            report = _importable_report(json.loads(path.read_text(encoding="utf-8")), path.stem)
         except (ValueError, OSError):
             continue
-        analysis = report.get("analysis") or {}
+        analysis = report.get("reviewed_analysis") or report.get("analysis") or {}
         pending = missing_match_fields(report) if analysis else report.get("pending_fields", [])
         status = report["status"]
         if pending and status == "NEEDS_REVIEW":
@@ -98,6 +130,7 @@ def stream_reports(all_reports: bool = False):
             "stage": stage,
             "nextRetryAt": report.get("retry_at"),
             "matchNumber": analysis.get("matchNumber"),
+            "resultSource": report.get("result_source"),
             "localNimReview": (report.get("local_nim_review") or {}).get("status", "NOT_RUN"),
             "localVision": {
                 "status": (report.get("local_vision") or {}).get("status", "NOT_RUN"),
@@ -116,9 +149,9 @@ def stream_reports(all_reports: bool = False):
 def stream_report(report_id: str, compact: bool = False):
     path = signal_report_path(report_id)
     if compact:
-        report = json.loads(path.read_text(encoding="utf-8"))
+        report = _importable_report(json.loads(path.read_text(encoding="utf-8")), report_id)
         return {key: report.get(key) for key in (
-            "source", "analysis", "reviewed_analysis", "nvidia_review", "local_vision", "local_nim_review",
+            "source", "event_code", "result_source", "analysis", "reviewed_analysis", "nvidia_review", "local_vision", "local_nim_review",
             "analysis_revisions", "official_review",
         )}
     return FileResponse(path, media_type="application/json")
@@ -310,7 +343,7 @@ def retry_stream_report(report_id: str, background_tasks: BackgroundTasks):
         raise HTTPException(404, "El recorte ya no está disponible")
     with report_retry_lock:
         report = json.loads(path.read_text(encoding="utf-8"))
-        if report["status"] not in {"AI_FAILED", "LOCAL_TEST", "NEEDS_REVIEW", "INCOMPLETE"}:
+        if report["status"] not in {"AI_FAILED", "LOCAL_TEST", "RECORDED", "NEEDS_REVIEW", "INCOMPLETE"}:
             raise HTTPException(409, "El informe ya se está analizando o está listo")
         if report.get("error"):
             report.setdefault("previous_errors", []).append(report["error"])

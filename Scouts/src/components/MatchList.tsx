@@ -19,6 +19,7 @@ import { validateMatchEntry, type MatchEntry } from '../lib/db'
 import { compressMatch } from '../lib/qr'
 import { QrCode } from './QrCode'
 import { importAiMatches } from '../lib/aiBridge'
+import { GmailPipeline } from './GmailPipeline'
 
 const QrScanner = lazy(() => import('./QrScanner').then((m) => ({ default: m.QrScanner })))
 const SyncPanel = lazy(() => import('./SyncPanel').then((m) => ({ default: m.SyncPanel })))
@@ -93,8 +94,8 @@ export function MatchList() {
     try {
       const { matches: entries, pits } = await importAiMatches()
       const existing = new Map(useScoutStore.getState().matches.map((match) => [match.id, match]))
-      let addedMatches = 0
-      for (const entry of entries.filter((row) => row.gameId === config.gameId)) {
+      let addedMatches = await useScoutStore.getState().syncAi(entries.filter(entry => entry.pipeline))
+      for (const entry of entries.filter((row) => row.gameId === config.gameId && !row.pipeline)) {
         const current = existing.get(entry.id)
         if (!current) {
           await addMatch(entry)
@@ -250,6 +251,8 @@ export function MatchList() {
         </Suspense>
       )}
 
+      {config.gameId === 'ftc-biobuzz-2026' && <GmailPipeline matches={matches} />}
+
       {rows.length > 0 ? (
         <div className="flex flex-col gap-2">
           {rows.map((m) => {
@@ -257,8 +260,10 @@ export function MatchList() {
             const confirming = delId === m.id
             const meta = [
               m.scoutName || '—',
+              ...(m.pipeline && !m.scoutName.startsWith(m.pipeline.source === 'gmail' ? 'Gmail ·' : 'Gemini API ·')
+                ? [`Análisis ${m.pipeline.source === 'gmail' ? 'Gmail' : 'Gemini API'} · revisión pendiente`] : []),
               side ? `Alianza ${side === 'red' ? 'roja' : 'azul'}` : 'Sin alianza',
-              ...(hasPoints ? [`${ptsOf(m)} pts`] : []),
+              ...(hasPoints && !m.pipeline ? [`${ptsOf(m)} pts`] : []),
             ].join(' · ')
             return (
               <div key={m.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3.5 rounded-[14px] bg-n215 py-3 pl-3.5 pr-3">
@@ -278,6 +283,10 @@ export function MatchList() {
                   <span className="text-[13px] text-n75">{meta}</span>
                   <details className="mt-1 text-sm">
                     <summary className="cursor-pointer font-semibold">Ver scouting</summary>
+                    {m.pipeline && <p className="mt-2 text-n75">
+                      {m.pipeline.confidence !== undefined && `Confianza declarada: ${Math.round(m.pipeline.confidence * 100)} %. `}
+                      {m.pipeline.pending.length > 0 && `Por revisar: ${m.pipeline.pending.map(id => config.fields.find(field => field.id === id)?.label ?? id).join(', ')}.`}
+                    </p>}
                     {(['prematch', 'auto', 'teleop', 'endgame', 'subjective'] as const).map((phase) => {
                       const labels = { prematch: 'Inicio', auto: 'Autónomo', teleop: 'TeleOp', endgame: 'Endgame', subjective: 'Subjetivo' }
                       const fields = config.fields.filter((field) => field.phase === phase)

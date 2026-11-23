@@ -8,6 +8,7 @@ export interface MatchEntry {
   teamNumber: string
   alliance?: 'red' | 'blue'
   scoutName: string
+  pipeline?: { reportId: string; source: 'gmail' | 'gemini'; pending: string[]; confidence?: number; importedAt?: number }
   createdAt: number
   /** field id -> value (number | boolean | string) */
   values: Record<string, number | boolean | string>
@@ -112,6 +113,36 @@ function getDb() {
 export async function saveMatch(entry: MatchEntry) {
   const db = await getDb()
   await db.put('matches', entry)
+}
+
+export async function mergeAiMatches(entries: MatchEntry[]): Promise<number> {
+  if (!entries.length) return 0
+  const db = await getDb()
+  const tx = db.transaction('matches', 'readwrite')
+  let changed = 0
+  for (const entry of entries) {
+    const current = await tx.store.get(entry.id)
+    if (entry.pipeline) {
+      entry.pipeline = { ...entry.pipeline, importedAt: current?.pipeline?.source === entry.pipeline.source
+        ? current.pipeline.importedAt ?? Date.now() : Date.now() }
+    }
+    if (!current) {
+      await tx.store.add(entry)
+      changed++
+    } else if (entry.pipeline) {
+      // Existing values can include manual edits or evidence from another provider.
+      const missing = Object.fromEntries(Object.entries(entry.values).filter(([key]) => current.values[key] === undefined))
+      if (Object.keys(missing).length || JSON.stringify(current.pipeline) !== JSON.stringify(entry.pipeline)) {
+        await tx.store.put({
+          ...current, alliance: current.alliance ?? entry.alliance,
+          pipeline: entry.pipeline, values: { ...current.values, ...missing },
+        })
+        changed++
+      }
+    }
+  }
+  await tx.done
+  return changed
 }
 
 export async function listMatches(gameId: string): Promise<MatchEntry[]> {

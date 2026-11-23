@@ -3,7 +3,7 @@ import { Bars } from './Bars'
 
 export interface ConsistencyEntry {
   teamNumber: string
-  total: number
+  total: number | null
   byField: Record<string, number>
 }
 
@@ -17,7 +17,10 @@ export function ConsistencyChart({ entries, options, us }: { entries: Consistenc
   const [fieldId, setFieldId] = useState<string>('total')
 
   const rows = entries
-    .map((e) => ({ team: e.teamNumber, value: fieldId === 'total' ? e.total : (e.byField[fieldId] ?? 0) }))
+    .flatMap((e) => {
+      const value = fieldId === 'total' ? e.total : e.byField[fieldId]
+      return typeof value === 'number' ? [{ team: e.teamNumber, value }] : []
+    })
     .sort((a, b) => a.value - b.value)
 
   return (
@@ -40,7 +43,8 @@ export function ConsistencyChart({ entries, options, us }: { entries: Consistenc
           ))}
         </select>
       </div>
-      <Bars rows={rows} us={us} decimals={1} />
+      {rows.length ? <Bars rows={rows} us={us} decimals={1} /> :
+        <p className="text-sm text-n75">Sin observaciones para este rubro.</p>}
     </section>
   )
 }

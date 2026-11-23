@@ -8,6 +8,7 @@ import {
   saveGameConfig,
   loadGameConfig,
   saveMatch,
+  mergeAiMatches,
   listMatches,
   deleteMatch,
   clearAllScoutingData,
@@ -25,6 +26,7 @@ interface ScoutState {
   init: () => Promise<void>
   setConfig: (config: GameConfig) => Promise<void>
   addMatch: (entry: MatchEntry) => Promise<void>
+  syncAi: (entries: MatchEntry[]) => Promise<number>
   removeMatch: (id: string) => Promise<void>
   clearData: () => Promise<void>
   importData: () => Promise<{ imported: number; skipped: number }>
@@ -65,6 +67,15 @@ export const useScoutStore = create<ScoutState>((set, get) => ({
   addMatch: async (entry) => {
     await saveMatch(entry)
     set({ matches: [...get().matches.filter((m) => m.id !== entry.id), entry] })
+  },
+
+  syncAi: async (entries) => {
+    const gameId = get().config.gameId
+    const changed = await mergeAiMatches(entries.filter(entry => entry.gameId === gameId))
+    // Refresh even with no writes: another browser tab may have imported the rows first.
+    const matches = await listMatches(gameId)
+    if (get().config.gameId === gameId) set({ matches })
+    return changed
   },
 
   removeMatch: async (id) => {

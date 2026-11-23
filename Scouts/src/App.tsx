@@ -62,12 +62,8 @@ export default function App() {
       busy = true
       try {
         const result = await importAiMatches()
-        for (const entry of result.matches) {
-          if (disposed || entry.gameId !== useScoutStore.getState().config.gameId) break
-          const state = useScoutStore.getState()
-          if (!state.matches.some((m) => m.id === entry.id)) await state.addMatch(entry)
-          // Never overwrite a human correction.
-        }
+        const state = useScoutStore.getState()
+        if (!disposed && state.config.gameId === config.gameId) await state.syncAi(result.matches)
       } catch {
         // The capture backend can be offline. Manual scouting remains usable.
       } finally {
@@ -76,7 +72,12 @@ export default function App() {
     }
     void sync()
     const timer = window.setInterval(() => void sync(), 15000)
-    return () => { disposed = true; window.clearInterval(timer) }
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
+    }
   }, [loaded, config.gameId])
 
   // Tema y acento viven en <html> para que los tokens lleguen también a modales y overlays

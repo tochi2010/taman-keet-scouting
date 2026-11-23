@@ -10,6 +10,12 @@ Captura AI usa `127.0.0.1:8000` y Scouting usa `127.0.0.1:5173`. Los recortes nu
 
 `API_KEYS.txt` y `.env` se ignoran en Git. Cada usuario aporta sus propias claves. Conserva juntos el ejecutable, los scripts y las dos apps.
 
+## Scouting automático por Gmail
+
+El modo señal puede enviar el recorte de cada partido a un buzón autorizado. Abre **Partidos → AI Scouting — Gmail Pipeline** para consultar los envíos y resultados. El puente se habilita mediante `.env` y permite configurar Gemini API como respaldo.
+
+[Conexión de Gmail, tarea de Work, prueba y recuperación](docs/GMAIL_WORK_SCOUTING_BRIDGE.md).
+
 ## Visión híbrida local + NVIDIA NIM (beta)
 
 La captura AI ahora puede generar observaciones **locales** de HIVE TIPs para clips de partidos, usando OpenCV y plantillas de cámara fija. Se necesita calibrar los dos estados de cada HIVE antes de utilizarla. La importación de estas observaciones a fichas individuales NO es automática: los cambios de estado no determinan por sí solos qué equipo los provocó.
