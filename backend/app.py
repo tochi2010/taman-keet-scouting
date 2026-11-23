@@ -89,6 +89,11 @@ def stream_reports(all_reports: bool = False):
             "stage": stage,
             "nextRetryAt": report.get("retry_at"),
             "matchNumber": analysis.get("matchNumber"),
+            "localNimReview": (report.get("local_nim_review") or {}).get("status", "NOT_RUN"),
+            "localVision": {
+                "status": (report.get("local_vision") or {}).get("status", "NOT_RUN"),
+                "tipCount": len((report.get("local_vision") or {}).get("events") or []),
+            },
         })
     return result
 
@@ -98,7 +103,7 @@ def stream_report(report_id: str, compact: bool = False):
     if compact:
         report = json.loads(path.read_text(encoding="utf-8"))
         return {key: report.get(key) for key in (
-            "source", "analysis", "reviewed_analysis", "nvidia_review",
+            "source", "analysis", "reviewed_analysis", "nvidia_review", "local_vision", "local_nim_review",
             "analysis_revisions", "official_review",
         )}
     return FileResponse(path, media_type="application/json")
@@ -114,6 +119,69 @@ def signal_report_path(report_id: str):
 
 
 report_retry_lock = Lock()
+
+
+@app.get("/api/local-vision/config")
+def local_vision_config():
+    from capture.local_vision import DEFAULT_CONFIG
+    if not DEFAULT_CONFIG.is_file():
+        return {"ready": False, "reason": "Calibra ambos estados del HIVE desde un video con cámara fija"}
+    config = json.loads(DEFAULT_CONFIG.read_text(encoding="utf-8"))
+    # Return setup metadata only, never raw local paths.
+    return {"ready": True, "hives": {side: bool((config.get("hives") or {}).get(side))
+                                      for side in ("red", "blue")},
+            "auto_start_seconds": config.get("auto_start_seconds")}
+
+
+@app.post("/api/streams/reports/{report_id}/local-vision")
+def run_local_vision(report_id: str):
+    from capture.local_vision import analyze_clip
+    path = signal_report_path(report_id)
+    clip = path.with_suffix(".mp4")
+    if not clip.is_file():
+        raise HTTPException(404, "Video no disponible")
+    try:
+        result = analyze_clip(clip)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    with report_retry_lock:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        report["local_vision"] = result
+        from capture.signal_scout import save_report
+        save_report(path, report)
+    return result
+
+
+@app.post("/api/streams/reports/{report_id}/review-local-with-nim")
+def review_local_with_nim(report_id: str):
+    if not settings.nvidia_api_key:
+        raise HTTPException(503, "Configura NVIDIA_API_KEY localmente")
+    path = signal_report_path(report_id)
+    clip = path.with_suffix(".mp4")
+    if not clip.is_file():
+        raise HTTPException(404, "Clip no disponible")
+    with report_retry_lock:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        candidates = (report.get("local_vision") or {}).get("review_candidates") or []
+        if not candidates:
+            raise HTTPException(409, "No hay candidatos locales para revisión NVIDIA")
+        # Do not silently reuse more quota when a review is already saved.
+        if (report.get("local_nim_review") or {}).get("status") == "NEEDS_REVIEW":
+            return report["local_nim_review"]
+    from integrations.nvidia import review_local_hive_candidates
+    try:
+        reviewed = review_local_hive_candidates(clip, candidates)
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except Exception as exc:
+        # Network errors remain explicit; never replace them with fabricated results.
+        raise HTTPException(502, "NVIDIA no respondió a la revisión local") from exc
+    with report_retry_lock:
+        latest = json.loads(path.read_text(encoding="utf-8"))
+        latest["local_nim_review"] = reviewed
+        from capture.signal_scout import save_report
+        save_report(path, latest)
+    return reviewed
 
 
 @app.post("/api/streams/reports/{report_id}/retry", status_code=202)

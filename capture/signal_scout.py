@@ -256,6 +256,15 @@ def submit_clip(clip, report, result, log):
                 "raw_analysis": old_raw, "analysis": result.get("analysis"),
                 "phase_observations": result.get("phase_observations"),
             })
+        # Low-cost first pass: only calibrated geometry, never individual robot points.
+        # Failure or missing calibration must not block the existing AI pipeline.
+        try:
+            from capture.local_vision import analyze_clip
+            result["local_vision"] = analyze_clip(clip)
+            save_report(report, result)
+        except (OSError, ValueError, RuntimeError) as local_error:
+            result["local_vision"] = {"status": "FAILED", "error": str(local_error), "events": []}
+            log(f"Visión local pendiente: {local_error}")
         duration = result["results_seconds"] - max(0, result["start_seconds"] - 1)
         # The clip is immutable. Its saved roster and scoreboard let a retry
         # resume the detailed review without spending quota on the overview.
