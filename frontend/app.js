@@ -24,6 +24,19 @@ $('#stopLive').onclick=async()=>{try{const r=await api('/api/streams/stop',{meth
 const reportList = document.createElement('div');
 $('#streamLog').closest('section').after(reportList);
 reportList.onclick=async event=>{
+  const localButton=event.target.closest('button[data-local]');
+  if(localButton){
+    localButton.disabled=true;
+    try {
+      const result=await api('/api/streams/reports/'+encodeURIComponent(localButton.dataset.local)+'/local-vision',{method:'POST'});
+      $('#liveMsg').textContent=result.status==='CALIBRATION_REQUIRED'
+        ? 'Calibra el HIVE en config/local_vision.json para detectar TIPs localmente.'
+        : 'Visión local: '+result.events.length+' transiciones observadas; revisar antes de atribuir equipos.';
+      await pollStream();
+    }catch(err){$('#liveMsg').textContent=err.message}
+    finally{localButton.disabled=false}
+    return;
+  }
   const button=event.target.closest('button[data-retry]');
   if(!button)return;
   button.disabled=true;
@@ -49,7 +62,10 @@ async function pollStream(){
       '<p><a href="/api/streams/reports/'+encodeURIComponent(r.id)+'" target="_blank" rel="noopener">'+
       esc(r.matchNumber ? 'Partido '+r.matchNumber : r.id)+'</a> · '+esc(labels[r.status]||r.status)+(r.stage?' ('+esc(r.stage)+')':'')+
       (r.nextRetryAt && r.status !== 'ANALYZING'?' · Próximo intento '+esc(new Date(r.nextRetryAt*1000).toLocaleTimeString()):'')+
-      (!r.nextRetryAt && ['AI_FAILED','LOCAL_TEST','NEEDS_REVIEW','INCOMPLETE'].includes(r.status)?' <button type="button" data-retry="'+esc(r.id)+'">'+(r.status==='NEEDS_REVIEW'?'Volver a analizar':'Analizar recorte')+'</button>':'')+'</p>'+
+      (!r.nextRetryAt && ['AI_FAILED','LOCAL_TEST','NEEDS_REVIEW','INCOMPLETE'].includes(r.status)?' <button type="button" data-retry="'+esc(r.id)+'">'+(r.status==='NEEDS_REVIEW'?'Volver a analizar':'Analizar recorte')+'</button>':'')+
+      ' <button type="button" data-local="'+esc(r.id)+'">Visión local</button>'+
+      (r.localVision?.status==='CALIBRATION_REQUIRED'?' · <span class="muted">HIVE sin calibrar</span>':r.localVision?.status==='OBSERVATIONS_READY'||r.localVision?.status==='NEEDS_REVIEW'?' · <span class="muted">'+esc(r.localVision.tipCount)+' TIP(s) locales · revisar</span>':'')+
+      '</p>'+
       (r.pendingFields?.length?'<details data-report="'+esc(r.id)+'"'+(expanded.has(r.id)?' open':'')+'><summary>'+r.pendingFields.length+' datos pendientes</summary><ul>'+
       r.pendingFields.map(field=>'<li>'+esc(field)+'</li>').join('')+'</ul></details>':'')
     ).join('')+(reports.length?'':'<p>Sin recortes todavía.</p>')+'</section>';
