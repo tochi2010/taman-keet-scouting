@@ -21,3 +21,8 @@ models/*
 !models/signal-scout.npz
 *.mp4
 *.mkv
+
+training/data/
+training/runs/
+*.pt
+*.onnx
