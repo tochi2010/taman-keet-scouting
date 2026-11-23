@@ -29,6 +29,8 @@ def one(sql, params=()):
 def startup():
     init_db()
     resume_pending_analyses(capture_service.log)
+    from .email_bridge import start_bridge
+    start_bridge()
 
 @app.get("/", response_class=HTMLResponse)
 def home(): return (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
@@ -39,6 +41,12 @@ def health(): return {"ok": True, "service":"taman-keet-ai-scout", "mode":settin
 @app.get("/api/status")
 def status():
     return {"recordings":len(rows("SELECT id FROM recordings")), "matches":len(rows("SELECT id FROM matches")), "processed":len(rows("SELECT id FROM matches WHERE status='COMPLETED'")), "pending_reviews":len(rows("SELECT id FROM observations WHERE status='needs_review'")), "mode":settings.analysis_mode, "ffmpeg":shutil.which("ffmpeg") is not None}
+
+@app.get("/api/email-bridge/status")
+def email_bridge_status():
+    from .email_bridge import enabled
+    return {"enabled": enabled(), "configured": bool(settings.scout_email_address and settings.scout_email_recipient), "mode": "gmail-smtp-imap-json", "notice": "ChatGPT Work event task must be configured separately."}
+
 
 @app.get("/api/providers")
 def providers():
