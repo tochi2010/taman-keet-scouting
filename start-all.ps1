@@ -73,7 +73,7 @@ try {
     }
     # Avoid opening duplicate windows when launching the shortcut twice.
     $existing = @(Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
-      Where-Object { $_.CommandLine -match 'desktop[.]monitor' -and $_.CommandLine -match 'TamanKeet|taman-keet|Scouting' })
+      Where-Object { $_.CommandLine -match 'desktop[.]monitor' })
     if (-not $existing.Count) {
       $desktopArgs = '-m desktop.monitor'
       try {
