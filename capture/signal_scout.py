@@ -834,6 +834,12 @@ def monitor(process, directory, detector, source, log=print, send_ai=True, on_cl
                             reports.append(report)
                             if on_clip:
                                 on_clip(clip)
+                            # Handoff to Gmail, independent of local AI.
+                            try:
+                                from backend.email_bridge import dispatch_match
+                                dispatch_match(report)
+                            except Exception as exc:
+                                log(f"Gmail dispatch failed: {exc}")
                             if send_ai:
                                 schedule_clip(clip, report, result, log)
                         except (subprocess.SubprocessError, OSError) as exc:
