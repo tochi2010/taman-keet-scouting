@@ -43,3 +43,46 @@ veinte partidas. La detección de HIVE TIPS exige las plantillas A/B de
 [calibración local](docs/LOCAL_HYBRID_SCOUTING.md); sin ellas se muestra
 «sin calibrar», **no cero TIPs**. LEAVE, PARK, tracking de robots y CELL/FLOWERS
 aún requieren modelos visuales entrenados y pruebas reales.
+
+## Visualizador Python local (OpenCV)
+En Windows, ejecutar **Iniciar Scouting.exe** o `start-all.ps1` abre
+una ventana adicional **TAMÁN KEET / OPEN CV LIVE**.
+
+- **Directo:** muestra los fotogramas obtenidos de la vista previa de Captura AI
+  cuando se inicia Twitch/YouTube; solo utiliza el backend local.
+- **Abrir video:** usa cualquier video de un match guardado en la PC.
+- **Contornos de movimiento:** en amarillo, son diferencias visuales en la
+  imagen; no se deben confundir con robots detectados.
+- **Wireframes / puntos ópticos:** escribe el número del equipo y dibuja un
+  rectángulo sobre su robot con el mouse; OpenCV rastrea sus puntos de textura
+  y muestra su trayectoria. La etiqueta de equipo la introdujo el humano.
+  **No son los huesos mecánicos ni el verdadero pose/skeleton del robot**.
+- **HIVE:** si existen cuatro plantillas calibradas A/B para ambas alianzas
+  en `config/local_vision.json`, se muestran el estado y las transiciones
+  visibles. Es una estimación que necesita revisión, no puntos oficiales.
+
+No se envían imágenes a Gemini/NVIDIA en esta ventana. Los resultados de
+seguimiento manual son diagnósticos y **no se importan automáticamente como
+puntuación en el formulario de scouting**. Un corte de cámara suspende el
+tracking; marca nuevamente los robots cuando vuelvan a aparecer.
+
+Para iniciar solo la ventana:
+```powershell
+.\.venv\Scripts\python.exe -m desktop.monitor
+```
+
+Para abrir un video:
+```powershell
+.\.venv\Scripts\python.exe -m desktop.monitor --file "C:\ruta\partido.mp4"
+```
+
+Para ejecutar el proyecto sin la ventana Python:
+```powershell
+.\start-all.ps1 -NoDesktop
+```
+
+En Windows, instala Python con Tkinter (incluido normalmente en el instalador
+oficial de python.org). `opencv-python-headless` funciona porque la
+interfaz usa Tkinter, no `cv2.imshow`. Para **detección automática real de
+robots, sus chasis o su geometría** hace falta entrenar un detector de
+objetos/pose y probarlo con videos BIOBUZZ.
