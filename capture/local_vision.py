@@ -7,6 +7,7 @@ Unknown or occluded events remain unknown. No network calls are made here.
 import argparse
 import json
 import math
+import time
 from pathlib import Path
 
 import cv2
@@ -116,7 +117,7 @@ def _phase(second, auto_start):
     return "AFTER_MATCH"
 
 
-def analyze_clip(clip, config_file=DEFAULT_CONFIG, sample_fps=6):
+def analyze_clip(clip, config_file=DEFAULT_CONFIG, sample_fps=6, progress=None):
     clip, config_file = Path(clip), Path(config_file)
     result = {
         "status": "CALIBRATION_REQUIRED", "model": "opencv-hive-state-v1",
@@ -154,6 +155,9 @@ def analyze_clip(clip, config_file=DEFAULT_CONFIG, sample_fps=6):
         cap.release()
         raise ValueError("FPS del video desconocido")
     stride = max(1, round(source_fps / sample_fps))
+    frame_total = float(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    duration = round(frame_total / source_fps, 2) if math.isfinite(frame_total) and frame_total > 0 else None
+    last_report_at = 0.0
     previous_thumb = None
     suppress_until = -1.0
     index = 0
@@ -168,6 +172,14 @@ def analyze_clip(clip, config_file=DEFAULT_CONFIG, sample_fps=6):
             second = index / source_fps
             index += 1
             result["sampled_frames"] += 1
+            # Only decoded, visited frames contribute to the progress indicator.
+            now = time.monotonic()
+            if progress and (last_report_at == 0 or now - last_report_at >= 0.7):
+                progress({
+                    "state": "RUNNING", "second": round(second, 2), "duration": duration,
+                    "sampled_frames": result["sampled_frames"], "event_count": len(result["events"]),
+                })
+                last_report_at = now
             thumb = cv2.cvtColor(cv2.resize(frame, (64, 36)), cv2.COLOR_BGR2GRAY)
             if previous_thumb is not None:
                 difference = float(np.mean(cv2.absdiff(thumb, previous_thumb))) / 255.0
@@ -206,6 +218,12 @@ def analyze_clip(clip, config_file=DEFAULT_CONFIG, sample_fps=6):
                         })
     finally:
         cap.release()
+    if progress:
+        progress({
+            "state": "COMPLETED", "second": round(max(0, (index - 1) / source_fps), 2),
+            "duration": duration, "sampled_frames": result["sampled_frames"],
+            "event_count": len(result["events"]),
+        })
     result["status"] = "NEEDS_REVIEW" if missing else "OBSERVATIONS_READY"
     result["effective_sample_fps"] = round(source_fps / stride, 2)
     return result

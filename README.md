@@ -17,3 +17,29 @@ La captura AI ahora puede generar observaciones **locales** de HIVE TIPs para cl
 En el centro de captura: **Visión local** analiza un recorte existente y **NIM: revisar TIPs** solicita una segunda interpretación puntual (requiere NVIDIA_API_KEY, confirmación y cuota disponible). Los eventos permanecen pendientes de revisión; no se suman automáticamente como puntos oficiales. Los resultados se guardan en el JSON del partido.
 
 Guía de calibración, pruebas y limitaciones: [docs/LOCAL_HYBRID_SCOUTING.md](docs/LOCAL_HYBRID_SCOUTING.md).
+
+## Ventanas de procesamiento por partido
+
+En **Captura AI** (http://127.0.0.1:8000) aparece la sección
+**Ventanas por partido**. Cada recorte de video obtiene una tarjeta
+individual. Pulsa **Abrir ventana** para ver, en su propia ventana:
+
+- Etapa exacta del pipeline: OpenCV, identificación, fases y NVIDIA.
+- Fotograma del clip visitado realmente por OpenCV y contornos de los HIVE
+  configurados (solo **zonas calibradas**, no detección de robots).
+- Segundos y fotogramas visitados con un indicador de progreso local real.
+- Video reproducible, eventos HIVE para saltar a la marca de tiempo.
+- Alianzas, puntuaciones identificadas como oficiales o estimadas,
+  campos pendientes y revisiones que exigen aprobación humana.
+
+Abrir la ventana NO genera llamadas de IA; solo consulta el reporte local cada
+~1.7 segundos. El video se habilita **después de terminar el partido y guardar
+su recorte**; mientras está en curso, Captura AI muestra la vista general en
+directo. Se puede abrir más de una ventana, pero hay que hacerlo mediante clic
+para respetar los bloqueos de popups del navegador.
+
+El botón **Ver historial completo** muestra recortes antiguos si hay más de
+veinte partidas. La detección de HIVE TIPS exige las plantillas A/B de
+[calibración local](docs/LOCAL_HYBRID_SCOUTING.md); sin ellas se muestra
+«sin calibrar», **no cero TIPs**. LEAVE, PARK, tracking de robots y CELL/FLOWERS
+aún requieren modelos visuales entrenados y pruebas reales.

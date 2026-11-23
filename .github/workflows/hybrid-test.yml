@@ -1,15 +1,17 @@
 name: Test hybrid scouting
 on:
   push:
-    branches: [feature/hybrid-local-nim-vision]
+    branches: [main, "feature/**"]
   pull_request:
     paths:
       - 'capture/**'
       - 'backend/**'
       - 'integrations/**'
+      - 'frontend/**'
       - 'tests/**'
+      - '.github/workflows/hybrid-test.yml'
 jobs:
-  python-tests:
+  python-and-ui-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,5 +20,9 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: pip install -e '.[test]'
-      - name: Run tests
+      - name: Run Python tests
         run: python -m pytest -q
+      - name: Validate Capture AI JavaScript
+        run: |
+          node --check frontend/app.js
+          node --check frontend/match-viewer.js
