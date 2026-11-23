@@ -1,4 +1,4 @@
-param([switch]$NoBrowser)
+param([switch]$NoBrowser, [switch]$NoDesktop)
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -66,7 +66,24 @@ try {
   if (-not $NoBrowser) {
     foreach ($service in $services) { Start-Process $service.Url }
   }
-  Write-Host "Servicios listos en los puertos 8000 y 5173."
+  if (-not $NoDesktop) {
+    $pythonw = Join-Path $root ".venv\Scripts\pythonw.exe"
+    if (-not (Test-Path -LiteralPath $pythonw)) {
+      $pythonw = Join-Path $root ".venv\Scripts\python.exe"
+    }
+    # Avoid opening duplicate windows when launching the shortcut twice.
+    $existing = @(Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.CommandLine -match 'desktop[.]monitor' })
+    if (-not $existing.Count) {
+      $desktopArgs = '-m desktop.monitor'
+      try {
+        Start-Process -FilePath $pythonw -ArgumentList $desktopArgs -WorkingDirectory $root
+      } catch {
+        Write-Warning "No se abrió el visualizador Python. Puedes iniciarlo manualmente: .venv\Scripts\python.exe -m desktop.monitor"
+      }
+    }
+  }
+  Write-Host "Servicios listos en los puertos 8000 y 5173. Visualizador Python: $(-not $NoDesktop)."
 } catch {
   Add-Content -LiteralPath (Join-Path $logDir "inicio.error.log") -Value $_.Exception.Message
   throw

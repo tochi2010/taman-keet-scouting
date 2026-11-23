@@ -25,4 +25,4 @@ pythonpath = ["."]
 testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
-include = ["backend*"]
+include = ["backend*", "capture*", "integrations*", "desktop*"]

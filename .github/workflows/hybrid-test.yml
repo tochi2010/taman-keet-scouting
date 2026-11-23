@@ -22,6 +22,8 @@ jobs:
         run: pip install -e '.[test]'
       - name: Run Python tests
         run: python -m pytest -q
+      - name: Validate Python desktop syntax
+        run: python -m compileall -q desktop capture
       - name: Validate Capture AI JavaScript
         run: |
           node --check frontend/app.js
