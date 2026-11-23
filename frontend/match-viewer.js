@@ -57,7 +57,7 @@ function render(m) {
   $('#match-subtitle').textContent = m.id + ' · recorte individual de la transmisión';
   $('#match-status').textContent = m.status === 'ANALYZING' ? 'Analizando' :
     ({QUEUED:'En cola',NEEDS_REVIEW:'Para revisión',INCOMPLETE:'Incompleto',
-      WAITING_RETRY:'Reintento pendiente',AI_FAILED:'Error de IA',LOCAL_TEST:'Prueba local'})[m.status] ?? m.status;
+      WAITING_RETRY:'Reintento pendiente',AI_FAILED:'Error de IA',LOCAL_TEST:'Prueba local',RECORDED:'Video grabado'})[m.status] ?? m.status;
   $('#analysis-stage').textContent = m.stage || 'Esperando procesamiento';
   $('#last-updated').textContent = m.updatedAt
     ? 'Reporte actualizado: ' + new Date(m.updatedAt).toLocaleTimeString('es-MX') : 'Sin actualización registrada';

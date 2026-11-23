@@ -79,7 +79,7 @@ async function pollStream(){
     $('#streamLog').textContent=(s.logs||[]).map(x=>'['+x.time+'] '+x.message).join('\n')||'Sin eventos todavía.';
     const img=$('#streamFrame');
     if(s.preview_ready){img.hidden=false;img.src='/api/streams/frame?ts='+Date.now()}else{img.hidden=true}
-    const labels={QUEUED:'En cola',ANALYZING:'Analizando',NEEDS_REVIEW:'Para revisión',INCOMPLETE:'Incompleto',WAITING_RETRY:'En espera',AI_FAILED:'Error de IA',LOCAL_TEST:'Prueba local'};
+    const labels={QUEUED:'En cola',ANALYZING:'Analizando',NEEDS_REVIEW:'Para revisión',INCOMPLETE:'Incompleto',WAITING_RETRY:'En espera',AI_FAILED:'Error de IA',LOCAL_TEST:'Prueba local',RECORDED:'Video grabado'};
     const expanded = new Set([...reportList.querySelectorAll('details[open]')].map(detail=>detail.dataset.report));
     const cards = reports.map(r=>{
       const progress=r.localVision?.progress||{};
@@ -98,7 +98,7 @@ async function pollStream(){
         '<div class="match-window-actions">'+
           '<button type="button" class="monitor-open" data-open-match="'+esc(r.id)+'">Abrir ventana</button>'+
           '<a class="monitor-json" href="/api/streams/reports/'+encodeURIComponent(r.id)+'" target="_blank" rel="noopener">JSON</a>'+
-          (!r.nextRetryAt&&['AI_FAILED','LOCAL_TEST','NEEDS_REVIEW','INCOMPLETE'].includes(r.status)
+          (!r.nextRetryAt&&['AI_FAILED','LOCAL_TEST','RECORDED','NEEDS_REVIEW','INCOMPLETE'].includes(r.status)
             ?'<button type="button" data-retry="'+esc(r.id)+'">Reanalizar</button>':'')+
           '<button type="button" data-local="'+esc(r.id)+'">Visión local</button>'+
           (r.localVision?.tipCount>0?'<button type="button" data-nim-local="'+esc(r.id)+'">Revisar TIPs con NIM</button>':'')+

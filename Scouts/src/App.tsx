@@ -12,6 +12,7 @@ import {
   type Icon,
 } from '@phosphor-icons/react'
 import { useScoutStore } from './store/useScoutStore'
+import { importAiMatches } from './lib/aiBridge'
 import { usePitStore } from './store/usePitStore'
 import { useDisplayPrefsStore } from './store/useDisplayPrefsStore'
 import { BRAND, useTeam, mayaGlyphs } from './data/team'
@@ -49,6 +50,35 @@ export default function App() {
   useEffect(() => {
     if (loaded) initPit()
   }, [loaded, initPit])
+
+  // Poll existing local AI bridge while the scouting website is open.
+  // When published as a static site on another device, a shared backend is required.
+  useEffect(() => {
+    if (!loaded || config.gameId !== 'ftc-biobuzz-2026') return
+    let disposed = false
+    let busy = false
+    const sync = async () => {
+      if (busy || document.visibilityState === 'hidden') return
+      busy = true
+      try {
+        const result = await importAiMatches()
+        const state = useScoutStore.getState()
+        if (!disposed && state.config.gameId === config.gameId) await state.syncAi(result.matches)
+      } catch {
+        // The capture backend can be offline. Manual scouting remains usable.
+      } finally {
+        busy = false
+      }
+    }
+    void sync()
+    const timer = window.setInterval(() => void sync(), 15000)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [loaded, config.gameId])
 
   // Tema y acento viven en <html> para que los tokens lleguen también a modales y overlays
   useEffect(() => {

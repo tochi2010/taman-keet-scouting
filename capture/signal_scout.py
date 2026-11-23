@@ -147,7 +147,7 @@ def segment_command(source):
     ]
 
 
-def finish_match(directory, segments, recording_dir, interval, source, log, send_ai, event=None):
+def finish_match(directory, segments, recording_dir, interval, source, log, send_ai, event=None, email_handoff=False):
     start, end = interval
     manifest = directory / "match.ffconcat"
     manifest.write_text("ffconcat version 1.0\n" + "".join(f"file {name}\n" for name, _, _ in segments))
@@ -162,6 +162,10 @@ def finish_match(directory, segments, recording_dir, interval, source, log, send
               "clip": str(clip), "status": "QUEUED" if send_ai else "LOCAL_TEST", "analysis": None}
     if send_ai:
         result["analysis_stage"] = "En cola"
+    if email_handoff:
+        result["gmail_handoff"] = True
+        result["status"] = "RECORDED"
+        result["analysis_stage"] = "Recorte listo para el puente Gmail"
     if event:
         result["event_code"] = event
     save_report(report, result)
@@ -369,7 +373,7 @@ def schedule_clip(clip, report, result, log):
             current = json.loads(report.read_text(encoding="utf-8"))
             pending = missing_match_fields(current)
             current["pending_fields"] = pending
-            if pending and clip.is_file():
+            if pending and clip.is_file() and not current.get("gmail_handoff"):
                 attempt = int(current.get("retry_attempt", 0)) + 1
                 delay = min(1800, 60 * 2 ** min(attempt - 1, 5))
                 current.update(
@@ -383,6 +387,8 @@ def schedule_clip(clip, report, result, log):
             else:
                 if not pending:
                     current.update(status="NEEDS_REVIEW", analysis_stage="Ficha completa · para revisión")
+                elif current.get("analysis"):
+                    current.update(status="INCOMPLETE", analysis_stage=f"{len(pending)} datos pendientes de revisión")
                 current.pop("retry_at", None)
                 current.pop("retry_attempt", None)
                 save_report(report, current)
@@ -413,6 +419,13 @@ def resume_pending_analyses(log=print):
         try:
             pending = json.loads(item.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            continue
+        if pending.get("gmail_handoff"):
+            if pending.get("status") in {"ANALYZING", "QUEUED", "WAITING_RETRY"}:
+                pending["status"] = "INCOMPLETE" if pending.get("analysis") else "AI_FAILED"
+                pending["analysis_stage"] = "Revisión híbrida interrumpida"
+                pending.pop("retry_at", None)
+                save_report(item, pending)
             continue
         if pending.get("status") not in {"ANALYZING", "QUEUED", "WAITING_RETRY", "INCOMPLETE"} and not pending.get("retry_at"):
             continue
@@ -788,7 +801,7 @@ def fill_from_previous_analysis(analysis, previous, official=None):
     add_observed_capabilities(analysis)
 
 
-def monitor(process, directory, detector, source, log=print, send_ai=True, on_clip=None, on_preview=None, event=None):
+def monitor(process, directory, detector, source, log=print, send_ai=True, on_clip=None, on_preview=None, event=None, email_handoff=False):
     output = ROOT / settings.recordings_dir
     playlist = directory / "segments.csv"
     playlist_offset = 0
@@ -830,10 +843,17 @@ def monitor(process, directory, detector, source, log=print, send_ai=True, on_cl
                     elif interval:
                         log(f"Pantalla de resultados detectada en {interval[1]:.1f} s.")
                         try:
-                            clip, report, result = finish_match(directory, segments, output, interval, source, log, send_ai, event)
+                            clip, report, result = finish_match(directory, segments, output, interval, source, log, send_ai, event, email_handoff=email_handoff)
                             reports.append(report)
                             if on_clip:
                                 on_clip(clip)
+                            # Handoff to Gmail, independent of local AI.
+                            if email_handoff:
+                                try:
+                                    from backend.email_bridge import dispatch_match
+                                    dispatch_match(report)
+                                except (OSError, ValueError) as exc:
+                                    log(f"No se pudo poner en cola el correo: {type(exc).__name__}")
                             if send_ai:
                                 schedule_clip(clip, report, result, log)
                         except (subprocess.SubprocessError, OSError) as exc:

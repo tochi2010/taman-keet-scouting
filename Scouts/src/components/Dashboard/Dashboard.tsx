@@ -30,7 +30,8 @@ export function Dashboard() {
   const stats = useMemo(() => computeTeamStats(matches, config.fields), [matches, config.fields])
 
   const scoutedTeams: PredictorTeam[] = useMemo(
-    () => stats.map((s) => ({ teamNumber: s.teamNumber, mean: s.totalAvg, variance: s.stdDev ** 2 })),
+    () => stats.flatMap((s) => s.totalAvg !== null && s.stdDev !== null
+      ? [{ teamNumber: s.teamNumber, mean: s.totalAvg, variance: s.stdDev ** 2 }] : []),
     [stats],
   )
   const oprTeams: PredictorTeam[] = useMemo(() => {
@@ -42,7 +43,8 @@ export function Dashboard() {
   }, [eventMatches])
 
   const scoutedConsistency: ConsistencyEntry[] = useMemo(
-    () => stats.map((s) => ({ teamNumber: s.teamNumber, total: s.stdDev, byField: s.stdDevByField })),
+    () => stats.filter(s => s.stdDev !== null || Object.keys(s.stdDevByField).length > 0)
+      .map((s) => ({ teamNumber: s.teamNumber, total: s.stdDev, byField: s.stdDevByField })),
     [stats],
   )
   const scoutedConsistencyOptions: ConsistencyOption[] = useMemo(
@@ -73,7 +75,7 @@ export function Dashboard() {
       <span className="text-[13px] text-n75">{sub}</span>
     </div>
   )
-  const hasData = stats.length > 0 || oprTeams.length > 0
+  const hasData = scoutedConsistency.length > 0 || oprTeams.length > 0
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-5 p-4 pb-16 text-left sm:p-6">
@@ -98,7 +100,7 @@ export function Dashboard() {
         </div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,440px),1fr))] items-start gap-4">
-          {stats.length > 0 && (
+          {scoutedTeams.length > 0 && (
             <section className={card}>
               {title('Promedio por equipo', 'escaneado / partido')}
               <Bars rows={scoutedTeams.map((t) => ({ team: t.teamNumber, value: t.mean }))} us={us} />
@@ -112,10 +114,10 @@ export function Dashboard() {
             </section>
           )}
 
-          {(stats.length > 0 || officialConsistency.length > 0) && (
+          {(scoutedConsistency.length > 0 || officialConsistency.length > 0) && (
             <ConsistencyChart
-              entries={stats.length > 0 ? scoutedConsistency : officialConsistency}
-              options={stats.length > 0 ? scoutedConsistencyOptions : officialConsistencyOptions}
+              entries={scoutedConsistency.length > 0 ? scoutedConsistency : officialConsistency}
+              options={scoutedConsistency.length > 0 ? scoutedConsistencyOptions : officialConsistencyOptions}
               us={us}
             />
           )}
@@ -124,7 +126,7 @@ export function Dashboard() {
 
           {/* Sin scouting manual todavía, clasifica con OPR para no perder el
               PickList justo cuando el evento recién se sincronizó. */}
-          <Picklist teams={stats.length > 0 ? scoutedTeams : oprTeams} eventId={eventId} />
+          <Picklist teams={scoutedTeams.length > 0 ? scoutedTeams : oprTeams} eventId={eventId} />
         </div>
       )}
     </div>

@@ -10,8 +10,8 @@ export interface TeamStat {
    * score. Real events should assign point values per the game manual —
    * swap in a weighted formula if picklist accuracy matters more than speed.
    */
-  totalAvg: number
-  stdDev: number
+  totalAvg: number | null
+  stdDev: number | null
   /** Desviación estándar por rubro — qué tan consistente es el equipo en cada campo. */
   stdDevByField: Record<string, number>
 }
@@ -39,23 +39,29 @@ export function computeTeamStats(matches: MatchEntry[], fields: GameField[]): Te
       const avgByField: Record<string, number> = {}
       const stdDevByField: Record<string, number> = {}
       for (const field of numericFields) {
-        const values = teamMatches.map((m) => toNumber(m.values[field.id]))
-        avgByField[field.id] = average(values)
-        stdDevByField[field.id] = stdDev(values)
+        const values = teamMatches.flatMap((m) => {
+          const value = m.values[field.id]
+          return m.pipeline && typeof value !== 'number' && typeof value !== 'boolean' ? [] : [toNumber(value)]
+        })
+        if (values.length) {
+          avgByField[field.id] = average(values)
+          stdDevByField[field.id] = stdDev(values)
+        }
       }
-      const totals = teamMatches.map((m) =>
+      // Pending AI observations are reported per field, outside the aggregate used for predictions.
+      const totals = teamMatches.filter(m => !m.pipeline).map((m) =>
         numericFields.reduce((sum, f) => sum + toNumber(m.values[f.id]), 0),
       )
       return {
         teamNumber,
         matchesPlayed: teamMatches.length,
         avgByField,
-        totalAvg: average(totals),
-        stdDev: stdDev(totals),
+        totalAvg: totals.length ? average(totals) : null,
+        stdDev: totals.length ? stdDev(totals) : null,
         stdDevByField,
       }
     })
-    .sort((a, b) => b.totalAvg - a.totalAvg)
+    .sort((a, b) => (b.totalAvg ?? -Infinity) - (a.totalAvg ?? -Infinity))
 }
 
 function toNumber(v: number | boolean | string | undefined): number {
