@@ -20,3 +20,10 @@
 .match-window-actions a.monitor-json{background:transparent;color:#ffe4a4}
 .match-window details{color:#cdbfa8;font-size:.82rem}
 .match-window details summary{color:#ffdf72;cursor:pointer}
+
+.live-vision-panel{margin-top:14px;padding:14px;border-radius:13px;border:1px solid #4a3a22;background:#10100f}
+.live-vision-head{display:flex;justify-content:space-between;gap:12px;margin-bottom:10px}
+.live-vision-head strong{color:#ffd72e}
+#visionFrame{display:block;width:100%;max-height:470px;object-fit:contain;border-radius:9px;background:#030506}
+#visionFrame[hidden]{display:none}
+#visionStats{margin:10px 0 0;word-break:break-word;font-size:.85rem}

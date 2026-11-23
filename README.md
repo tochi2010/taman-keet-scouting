@@ -86,3 +86,19 @@ oficial de python.org). `opencv-python-headless` funciona porque la
 interfaz usa Tkinter, no `cv2.imshow`. Para **detección automática real de
 robots, sus chasis o su geometría** hace falta entrenar un detector de
 objetos/pose y probarlo con videos BIOBUZZ.
+
+## Detección local durante el partido (beta)
+Captura AI ahora procesa **mientras el partido se juega** los segmentos
+del stream (aproximadamente cada 2 segundos). Muestra imagen, tiempo,
+latencia, fotogramas analizados, continuidad de tracks y segmentos descartados.
+
+**Importante:** los pesos de un detector de robots BIOBUZZ no están entrenados
+en este repositorio. Sin `models/ftc_robot.onnx` + etiquetas validadas,
+el monitor indica `MOTION_ONLY` y las cajas son movimiento genérico, NO
+robots identificados. Con un YOLO26n entrenado, procesa inferencia local ONNX
+con DirectML en Windows cuando está disponible. No inventa números de equipo
+ni puntajes. El análisis detallado Gemini/NIM posterior sigue siendo opcional
+y conserva sus cuotas propias.
+
+Guía completa y entrenamiento verificable:
+[docs/LIVE_ROBOT_DETECTION.md](docs/LIVE_ROBOT_DETECTION.md).

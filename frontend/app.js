@@ -75,6 +75,20 @@ async function pollStream(){
   try {
     const [s,reports]=await Promise.all([api('/api/streams/status'),api('/api/streams/reports'+(showAllReports?'?all_reports=true':''))]);
     $('#streamState').textContent=({RECORDING:'Grabando',LISTENING:'Escuchando',IN_MATCH:'Grabando partido'})[s.status]||'Sin captura';
+    const vision=s.vision||{};
+    $('#visionStatus').textContent=vision.status==='PROCESSING_MATCH'
+      ?(vision.model_ready?'YOLO local · '+(vision.provider||'CPU'):'Movimiento local · falta modelo')
+      :(vision.status||'Esperando partido');
+    $('#visionStats').textContent=vision.status==='PROCESSING_MATCH'
+      ?'Segundo del match: '+(vision.match_second??'—')+
+       ' · fotogramas procesados: '+(vision.frames_processed??0)+
+       ' · robots detectados: '+(vision.model_ready?(vision.robots_visible??'—'):'sin modelo')+
+       ' · inferencia: '+(vision.latency_ms??'—')+' ms'+
+       ' · segmentos descartados: '+(vision.dropped_segments??0)
+      : (vision.model_reason||'El procesamiento local comienza al detectar la trompeta de inicio.');
+    const visible=vision.status==='PROCESSING_MATCH'&&vision.frames_processed>0;
+    $('#visionFrame').hidden=!visible;
+    if(visible)$('#visionFrame').src='/api/vision/frame?ts='+Date.now();
     $('#processText').textContent=s.output?'Último archivo: '+s.output:'Esperando un partido…';
     $('#streamLog').textContent=(s.logs||[]).map(x=>'['+x.time+'] '+x.message).join('\n')||'Sin eventos todavía.';
     const img=$('#streamFrame');
@@ -122,4 +136,4 @@ async function pollStream(){
   } catch(err){$('#streamLog').textContent='Error consultando el proceso: '+err.message}
 }
 $('#match').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const body=Object.fromEntries(f);for(const k of ['red_1','red_2','blue_1','blue_2'])body[k]=body[k]?Number(body[k]):null;try{await api('/api/matches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});e.target.reset();refresh()}catch(err){alert(err.message)}};
-$('#export').onclick=async()=>{const r=await api('/api/exports',{method:'POST'});alert('Exportado '+r.matches+' matches y '+r.observations+' observaciones')};refresh().catch(e=>{$('#health').textContent='Backend no disponible';$('#health').style.color='var(--warn)'});pollStream();setInterval(pollStream,5000);
+$('#export').onclick=async()=>{const r=await api('/api/exports',{method:'POST'});alert('Exportado '+r.matches+' matches y '+r.observations+' observaciones')};refresh().catch(e=>{$('#health').textContent='Backend no disponible';$('#health').style.color='var(--warn)'});pollStream();setInterval(pollStream,1800);

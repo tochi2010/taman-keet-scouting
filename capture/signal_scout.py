@@ -788,7 +788,7 @@ def fill_from_previous_analysis(analysis, previous, official=None):
     add_observed_capabilities(analysis)
 
 
-def monitor(process, directory, detector, source, log=print, send_ai=True, on_clip=None, on_preview=None, event=None):
+def monitor(process, directory, detector, source, log=print, send_ai=True, on_clip=None, on_preview=None, event=None, on_segment=None, on_match_summary=None):
     output = ROOT / settings.recordings_dir
     playlist = directory / "segments.csv"
     playlist_offset = 0
@@ -823,6 +823,13 @@ def monitor(process, directory, detector, source, log=print, send_ai=True, on_cl
                         detector.tail = np.empty(0, np.float32)
                         log(f"No se pudo leer el segmento {name}: {exc}")
                         interval = None
+                    # Hand completed 2s segments to a nonblocking local worker while playing.
+                    if on_segment and (detector.playing_since is not None or isinstance(interval, tuple)):
+                        try:
+                            on_segment(directory / name, start, end,
+                                       detector.playing_since if detector.playing_since is not None else interval[0])
+                        except Exception as exc:
+                            log(f"Visión local del directo: {exc}")
                     if was_idle and detector.playing_since is not None:
                         log(f"Trompeta detectada en {detector.playing_since:.1f} s. Grabando partido.")
                     if interval == "timeout":
@@ -831,6 +838,12 @@ def monitor(process, directory, detector, source, log=print, send_ai=True, on_cl
                         log(f"Pantalla de resultados detectada en {interval[1]:.1f} s.")
                         try:
                             clip, report, result = finish_match(directory, segments, output, interval, source, log, send_ai, event)
+                            if on_match_summary:
+                                try:
+                                    result["live_vision"] = on_match_summary()
+                                    save_report(report, result)
+                                except Exception as exc:
+                                    log(f"Resumen local incompleto: {exc}")
                             reports.append(report)
                             if on_clip:
                                 on_clip(clip)
