@@ -24,6 +24,17 @@ $('#stopLive').onclick=async()=>{try{const r=await api('/api/streams/stop',{meth
 const reportList = document.createElement('div');
 $('#streamLog').closest('section').after(reportList);
 reportList.onclick=async event=>{
+  const nimButton=event.target.closest('button[data-nim-local]');
+  if(nimButton){
+    if(!window.confirm('Esto enviará fotogramas de los HIVE TIPs observados a NVIDIA NIM y puede consumir cuota. ¿Continuar?'))return;
+    nimButton.disabled=true;
+    try {
+      const result=await api('/api/streams/reports/'+encodeURIComponent(nimButton.dataset.nimLocal)+'/review-local-with-nim',{method:'POST'});
+      $('#liveMsg').textContent='Revisión NVIDIA: '+(result.reviews?.length||0)+' sugerencias guardadas. Revisar informe antes de aceptar.';
+    }catch(err){$('#liveMsg').textContent=err.message}
+    finally{nimButton.disabled=false}
+    return;
+  }
   const localButton=event.target.closest('button[data-local]');
   if(localButton){
     localButton.disabled=true;
@@ -64,6 +75,7 @@ async function pollStream(){
       (r.nextRetryAt && r.status !== 'ANALYZING'?' · Próximo intento '+esc(new Date(r.nextRetryAt*1000).toLocaleTimeString()):'')+
       (!r.nextRetryAt && ['AI_FAILED','LOCAL_TEST','NEEDS_REVIEW','INCOMPLETE'].includes(r.status)?' <button type="button" data-retry="'+esc(r.id)+'">'+(r.status==='NEEDS_REVIEW'?'Volver a analizar':'Analizar recorte')+'</button>':'')+
       ' <button type="button" data-local="'+esc(r.id)+'">Visión local</button>'+
+      (r.localVision?.tipCount>0?' <button type="button" data-nim-local="'+esc(r.id)+'">NIM: revisar TIPs</button>':'')+
       (r.localVision?.status==='CALIBRATION_REQUIRED'?' · <span class="muted">HIVE sin calibrar</span>':r.localVision?.status==='OBSERVATIONS_READY'||r.localVision?.status==='NEEDS_REVIEW'?' · <span class="muted">'+esc(r.localVision.tipCount)+' TIP(s) locales · revisar</span>':'')+
       '</p>'+
       (r.pendingFields?.length?'<details data-report="'+esc(r.id)+'"'+(expanded.has(r.id)?' open':'')+'><summary>'+r.pendingFields.length+' datos pendientes</summary><ul>'+
