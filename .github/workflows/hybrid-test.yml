@@ -23,7 +23,7 @@ jobs:
       - name: Run Python tests
         run: python -m pytest -q
       - name: Validate Python desktop syntax
-        run: python -m compileall -q desktop capture
+        run: python -m compileall -q desktop capture training
       - name: Validate Capture AI JavaScript
         run: |
           node --check frontend/app.js
