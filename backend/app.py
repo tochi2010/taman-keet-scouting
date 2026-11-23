@@ -1,4 +1,4 @@
-import json, re, shutil, uuid
+import json, math, re, shutil, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
@@ -11,6 +11,7 @@ from .db import connect, init_db, rows
 from .schemas import EventCreate, MatchCreate, ObservationCreate, ReviewResolve
 from .analytics import team_rankings
 from .exporter import export_all
+from .match_monitor import build_match_monitor
 from integrations.ftcscout import discover_todays_events
 from capture.service import capture_service
 from capture.signal_scout import missing_match_fields, resume_pending_analyses, schedule_clip
@@ -93,7 +94,13 @@ def stream_reports(all_reports: bool = False):
             "localVision": {
                 "status": (report.get("local_vision") or {}).get("status", "NOT_RUN"),
                 "tipCount": len((report.get("local_vision") or {}).get("events") or []),
+                "progress": {
+                    "state": (report.get("local_vision_progress") or {}).get("state"),
+                    "second": (report.get("local_vision_progress") or {}).get("second"),
+                    "duration": (report.get("local_vision_progress") or {}).get("duration"),
+                },
             },
+            "videoAvailable": path.with_suffix(".mp4").is_file(),
         })
     return result
 
@@ -121,6 +128,92 @@ def signal_report_path(report_id: str):
 report_retry_lock = Lock()
 
 
+@app.get("/api/streams/reports/{report_id}/monitor")
+def stream_report_monitor(report_id: str):
+    """Single match polling snapshot. Does not expose provider prompts or keys."""
+    path = signal_report_path(report_id)
+    report = json.loads(path.read_text(encoding="utf-8"))
+    report["monitor_updated_at"] = datetime.fromtimestamp(
+        path.stat().st_mtime, timezone.utc
+    ).isoformat()
+    return build_match_monitor(report_id, report, path.with_suffix(".mp4"))
+
+
+@app.get("/api/streams/reports/{report_id}/video")
+def stream_report_video(report_id: str):
+    path = signal_report_path(report_id).with_suffix(".mp4")
+    if not path.is_file():
+        raise HTTPException(404, "El clip aún no está disponible")
+    # FileResponse supports HTTP Range for playback/seek without copying whole clips.
+    return FileResponse(path, media_type="video/mp4")
+
+
+@app.get("/api/streams/reports/{report_id}/processed-frame")
+def stream_report_processed_frame(report_id: str, at: float | None = None):
+    """Actual decoded clip frame, with ONLY calibrated zones overlaid."""
+    path = signal_report_path(report_id)
+    clip = path.with_suffix(".mp4")
+    if not clip.is_file():
+        raise HTTPException(404, "El clip aún no está disponible")
+    report = json.loads(path.read_text(encoding="utf-8"))
+    at = (report.get("local_vision_progress") or {}).get("second", 0) if at is None else at
+    if not isinstance(at, (int, float)) or not math.isfinite(at) or at < 0:
+        raise HTTPException(422, "Segundo de video inválido")
+    try:
+        import cv2
+        video = cv2.VideoCapture(str(clip))
+        try:
+            if not video.isOpened():
+                raise ValueError("Clip no legible")
+            fps = float(video.get(cv2.CAP_PROP_FPS))
+            total = float(video.get(cv2.CAP_PROP_FRAME_COUNT))
+            if fps <= 0 or not math.isfinite(fps):
+                raise ValueError("FPS inválidos")
+            last = (total - 1) / fps if math.isfinite(total) and total > 0 else at
+            video.set(cv2.CAP_PROP_POS_MSEC, min(at, last) * 1000)
+            ok, frame = video.read()
+            if not ok:
+                raise ValueError("No existe fotograma en ese segundo")
+        finally:
+            video.release()
+        h, w = frame.shape[:2]
+        # Draw in native frame coordinates; resize only after overlays.
+        try:
+            from capture.local_vision import DEFAULT_CONFIG
+            config = json.loads(DEFAULT_CONFIG.read_text(encoding="utf-8")) if DEFAULT_CONFIG.is_file() else {}
+        except (OSError, ValueError):
+            config = {}
+        colors = {"red": (80, 80, 240), "blue": (240, 170, 80)}
+        for side, color in colors.items():
+            spec = (config.get("hives") or {}).get(side) or {}
+            roi = spec.get("roi")
+            if not isinstance(roi, list) or len(roi) != 4:
+                continue
+            if not all(type(v) in (int, float) and math.isfinite(v) and 0 <= v <= 1 for v in roi):
+                continue
+            x1, y1, x2, y2 = roi
+            if x2 <= x1 or y2 <= y1:
+                continue
+            a, b, c, d = int(x1*w), int(y1*h), int(x2*w), int(y2*h)
+            cv2.rectangle(frame, (a, b), (c, d), color, 2)
+            cv2.putText(frame, f"ROI HIVE {side.upper()} (calibrada)",
+                        (a, max(16, b - 7)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, color, 2, cv2.LINE_AA)
+        cv2.putText(frame, f"Clip: {at:.1f}s | Vista OpenCV, no puntos oficiales",
+                    (12, max(24, h-14)), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55, (255, 255, 255), 2, cv2.LINE_AA)
+        if w > 960:
+            frame = cv2.resize(frame, (960, max(1, round(h * 960/w))))
+        ok, encoded = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
+        if not ok:
+            raise ValueError("No se pudo codificar la imagen")
+        return Response(content=encoded.tobytes(), media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store"})
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+
 @app.get("/api/local-vision/config")
 def local_vision_config():
     from capture.local_vision import DEFAULT_CONFIG
@@ -140,14 +233,31 @@ def run_local_vision(report_id: str):
     clip = path.with_suffix(".mp4")
     if not clip.is_file():
         raise HTTPException(404, "Video no disponible")
+    from capture.signal_scout import save_report
+    with report_retry_lock:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        if report.get("status") in {"ANALYZING", "QUEUED", "WAITING_RETRY"}:
+            raise HTTPException(409, "Este partido ya tiene un análisis en curso o programado")
+        report["local_vision_progress"] = {"state": "RUNNING", "second": 0, "sampled_frames": 0}
+        save_report(path, report)
+
+    def progress(update):
+        with report_retry_lock:
+            latest = json.loads(path.read_text(encoding="utf-8"))
+            latest["local_vision_progress"] = update
+            save_report(path, latest)
+
     try:
-        result = analyze_clip(clip)
+        result = analyze_clip(clip, progress=progress)
     except (OSError, ValueError) as exc:
+        progress({"state": "FAILED"})
         raise HTTPException(422, str(exc)) from exc
     with report_retry_lock:
         report = json.loads(path.read_text(encoding="utf-8"))
         report["local_vision"] = result
-        from capture.signal_scout import save_report
+        report["local_vision_progress"]["state"] = (
+            "SKIPPED" if result["status"] == "CALIBRATION_REQUIRED" else "COMPLETED"
+        )
         save_report(path, report)
     return result
 
