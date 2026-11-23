@@ -144,6 +144,9 @@ def build_match_monitor(report_id: str, report: dict, clip: Path) -> dict:
         },
         "phaseWindows": phase_rows,
         "windowCount": len(windows) if windows else len(phases),
+        "liveVision": {key: value for key,value in (report.get("live_vision") or {}).items()
+                       if key in ("status", "model_ready", "detector", "provider",
+                                  "frames_processed", "dropped_segments", "robots_visible", "scene_cuts")},
         "nvidiaReview": {
             "status": (report.get("nvidia_review") or {}).get("status", "NOT_RUN"),
             "localEventReviewStatus": nim.get("status", "NOT_RUN"),
