@@ -21,9 +21,21 @@ for(const form of [$('#youtubeLive'),$('#twitchLive')]){
   form.querySelector('button').before(input);
 }
 $('#stopLive').onclick=async()=>{try{const r=await api('/api/streams/stop',{method:'POST'});$('#liveMsg').textContent='Captura detenida: '+(r.output||'sin archivo');pollStream();refresh()}catch(err){$('#liveMsg').textContent=err.message}};
+let showAllReports = false;
 const reportList = document.createElement('div');
 $('#streamLog').closest('section').after(reportList);
 reportList.onclick=async event=>{
+  const history=event.target.closest('button[data-toggle-history]');
+  if(history){showAllReports=!showAllReports;await pollStream();return;}
+  const open=event.target.closest('button[data-open-match]');
+  if(open){
+    const id=open.dataset.openMatch;
+    if(/^partido_[a-f0-9]{12}$/.test(id)){
+      window.open('/static/match-viewer.html?match='+encodeURIComponent(id),
+                  'tk_'+id, 'popup=yes,width=1350,height=900');
+    }
+    return;
+  }
   const nimButton=event.target.closest('button[data-nim-local]');
   if(nimButton){
     if(!window.confirm('Esto enviará fotogramas de los HIVE TIPs observados a NVIDIA NIM y puede consumir cuota. ¿Continuar?'))return;
@@ -61,26 +73,52 @@ reportList.onclick=async event=>{
 };
 async function pollStream(){
   try {
-    const [s,reports]=await Promise.all([api('/api/streams/status'),api('/api/streams/reports')]);
+    const [s,reports]=await Promise.all([api('/api/streams/status'),api('/api/streams/reports'+(showAllReports?'?all_reports=true':''))]);
     $('#streamState').textContent=({RECORDING:'Grabando',LISTENING:'Escuchando',IN_MATCH:'Grabando partido'})[s.status]||'Sin captura';
     $('#processText').textContent=s.output?'Último archivo: '+s.output:'Esperando un partido…';
     $('#streamLog').textContent=(s.logs||[]).map(x=>'['+x.time+'] '+x.message).join('\n')||'Sin eventos todavía.';
     const img=$('#streamFrame');
     if(s.preview_ready){img.hidden=false;img.src='/api/streams/frame?ts='+Date.now()}else{img.hidden=true}
-    const labels={QUEUED:'En cola',ANALYZING:'Analizando',NEEDS_REVIEW:'Ficha completa · para revisión',INCOMPLETE:'Ficha incompleta',WAITING_RETRY:'Esperando reintento',AI_FAILED:'Error de análisis',LOCAL_TEST:'Prueba local'};
+    const labels={QUEUED:'En cola',ANALYZING:'Analizando',NEEDS_REVIEW:'Para revisión',INCOMPLETE:'Incompleto',WAITING_RETRY:'En espera',AI_FAILED:'Error de IA',LOCAL_TEST:'Prueba local'};
     const expanded = new Set([...reportList.querySelectorAll('details[open]')].map(detail=>detail.dataset.report));
-    reportList.innerHTML='<section><h2>Recortes y análisis</h2>'+reports.map(r=>
-      '<p><a href="/api/streams/reports/'+encodeURIComponent(r.id)+'" target="_blank" rel="noopener">'+
-      esc(r.matchNumber ? 'Partido '+r.matchNumber : r.id)+'</a> · '+esc(labels[r.status]||r.status)+(r.stage?' ('+esc(r.stage)+')':'')+
-      (r.nextRetryAt && r.status !== 'ANALYZING'?' · Próximo intento '+esc(new Date(r.nextRetryAt*1000).toLocaleTimeString()):'')+
-      (!r.nextRetryAt && ['AI_FAILED','LOCAL_TEST','NEEDS_REVIEW','INCOMPLETE'].includes(r.status)?' <button type="button" data-retry="'+esc(r.id)+'">'+(r.status==='NEEDS_REVIEW'?'Volver a analizar':'Analizar recorte')+'</button>':'')+
-      ' <button type="button" data-local="'+esc(r.id)+'">Visión local</button>'+
-      (r.localVision?.tipCount>0?' <button type="button" data-nim-local="'+esc(r.id)+'">NIM: revisar TIPs</button>':'')+
-      (r.localVision?.status==='CALIBRATION_REQUIRED'?' · <span class="muted">HIVE sin calibrar</span>':r.localVision?.status==='OBSERVATIONS_READY'||r.localVision?.status==='NEEDS_REVIEW'?' · <span class="muted">'+esc(r.localVision.tipCount)+' TIP(s) locales · revisar</span>':'')+
-      '</p>'+
-      (r.pendingFields?.length?'<details data-report="'+esc(r.id)+'"'+(expanded.has(r.id)?' open':'')+'><summary>'+r.pendingFields.length+' datos pendientes</summary><ul>'+
-      r.pendingFields.map(field=>'<li>'+esc(field)+'</li>').join('')+'</ul></details>':'')
-    ).join('')+(reports.length?'':'<p>Sin recortes todavía.</p>')+'</section>';
+    const cards = reports.map(r=>{
+      const progress=r.localVision?.progress||{};
+      const ratio=typeof progress.second==='number'&&typeof progress.duration==='number'&&progress.duration>0
+        ?Math.min(100,Math.max(0,progress.second/progress.duration*100)):0;
+      const stage=esc(r.stage||'Esperando análisis');
+      return '<article class="match-window">'+
+        '<div class="match-window-top"><strong>'+esc(r.matchNumber!=null?'Partido '+r.matchNumber:'Partido por identificar')+
+        '</strong><span class="match-state '+(r.status==='ANALYZING'?'active':'')+'">'+esc(labels[r.status]||r.status)+'</span></div>'+
+        '<p class="match-window-id">'+esc(r.id)+'</p>'+
+        '<p class="match-window-stage">'+stage+'</p>'+
+        '<div class="mini-progress"><div style="width:'+ratio.toFixed(1)+'%"></div></div>'+
+        '<p class="muted match-window-meta">'+(progress.state==='RUNNING'?'OpenCV · '+esc(Math.floor(progress.second||0))+' s de '+esc(Math.ceil(progress.duration||0))+' s':
+            r.localVision?.status==='CALIBRATION_REQUIRED'?'OpenCV: calibración pendiente':
+            'HIVE observados: '+esc(r.localVision?.tipCount??'—')+' · NVIDIA: '+esc(r.localNimReview||'pendiente'))+'</p>'+
+        '<div class="match-window-actions">'+
+          '<button type="button" class="monitor-open" data-open-match="'+esc(r.id)+'">Abrir ventana</button>'+
+          '<a class="monitor-json" href="/api/streams/reports/'+encodeURIComponent(r.id)+'" target="_blank" rel="noopener">JSON</a>'+
+          (!r.nextRetryAt&&['AI_FAILED','LOCAL_TEST','NEEDS_REVIEW','INCOMPLETE'].includes(r.status)
+            ?'<button type="button" data-retry="'+esc(r.id)+'">Reanalizar</button>':'')+
+          '<button type="button" data-local="'+esc(r.id)+'">Visión local</button>'+
+          (r.localVision?.tipCount>0?'<button type="button" data-nim-local="'+esc(r.id)+'">Revisar TIPs con NIM</button>':'')+
+        '</div>'+
+        (r.pendingFields?.length?'<details data-report="'+esc(r.id)+'"'+(expanded.has(r.id)?' open':'')+
+          '><summary>'+r.pendingFields.length+' campos pendientes</summary><ul>'+
+          r.pendingFields.map(field=>'<li>'+esc(field)+'</li>').join('')+'</ul></details>':'')+
+        '</article>';
+    });
+    const liveCard=s.status==='IN_MATCH'?'<article class="match-window active-live">'+
+      '<div class="match-window-top"><strong>Partido en captura</strong><span class="match-state active">EN DIRECTO</span></div>'+
+      '<p class="muted">Esperando el cierre del partido para generar el clip y abrir su ventana individual. '+
+      'La vista previa en vivo sigue arriba.</p></article>':'';
+    reportList.innerHTML='<section class="section-block"><div class="section-head">'+
+      '<div><span class="step">3</span><h2>Ventanas por partido</h2></div>'+
+      '<button type="button" class="secondary" data-toggle-history>'+esc(showAllReports?'Mostrar recientes':'Ver historial completo')+'</button></div>'+
+      '<p class="muted">Cada partido conserva su propia ventana con video, fotogramas procesados, avance real y evidencias. '+
+      'Las ventanas aparecen cuando termina el recorte.</p>'+
+      '<div class="match-window-grid">'+liveCard+cards.join('')+
+      (!reports.length?'<p class="muted">Aún no hay partidos recortados.</p>':'')+'</div></section>';
   } catch(err){$('#streamLog').textContent='Error consultando el proceso: '+err.message}
 }
 $('#match').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);const body=Object.fromEntries(f);for(const k of ['red_1','red_2','blue_1','blue_2'])body[k]=body[k]?Number(body[k]):null;try{await api('/api/matches',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});e.target.reset();refresh()}catch(err){alert(err.message)}};
