@@ -14,7 +14,7 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw "No se pudo crear el entorno Python." }
   }
-  & $python -m pip install -e ".[test]"
+  & $python -m pip install -e ".[test,vision]"
   if ($LASTEXITCODE -ne 0) { throw "No se pudieron instalar las dependencias Python." }
   if (-not (Test-Path -LiteralPath (Join-Path $ScoutsDirectory "package.json"))) {
     $ScoutsDirectory = Join-Path ([Environment]::GetFolderPath("UserProfile")) "Scouts"
