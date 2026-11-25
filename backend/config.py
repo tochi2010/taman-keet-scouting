@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     analysis_mode: str = "LOCAL_ONLY"
+    google_drive_path: str | None = None
     gemini_api_key: str | None = None
     nvidia_api_key: str | None = None
     roboflow_api_key: str | None = None
