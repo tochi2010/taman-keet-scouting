@@ -20,3 +20,14 @@
 .match-window-actions a.monitor-json{background:transparent;color:#ffe4a4}
 .match-window details{color:#cdbfa8;font-size:.82rem}
 .match-window details summary{color:#ffdf72;cursor:pointer}
+
+#geminiQueueState{white-space:normal}
+#geminiJobs h3{margin:0;font-size:1rem;overflow-wrap:anywhere}
+#geminiJobs p{margin:0}
+#geminiJobs .match-window-actions{gap:6px;align-items:center}
+#geminiJobs .match-window-actions button{margin-top:0}
+#geminiResultDialog{width:min(630px,94vw);padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text)}
+#geminiResultDialog::backdrop{background:#000a}
+#geminiJson{width:100%;resize:vertical;padding:11px;border:1px solid var(--line);border-radius:9px;background:#100c07;color:var(--text);font:14px/1.5 monospace}
+.gemini-error,#geminiResultError{color:#ffab94;overflow-wrap:anywhere}
+@media(max-width:510px){#geminiPanel .section-head{flex-direction:column}}

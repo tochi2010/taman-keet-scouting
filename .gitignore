@@ -21,3 +21,9 @@ models/*
 !models/signal-scout.npz
 *.mp4
 *.mkv
+
+# Archivos de OAuth de Google
+client_secret*.json
+credentials.json
+token.json
+google-oauth-*.json

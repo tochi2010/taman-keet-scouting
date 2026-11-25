@@ -1,3 +1,5 @@
+import pytest
+
 import json
 
 import httpx
@@ -5,6 +7,12 @@ import httpx
 from capture.signal_scout import reviewable_analysis
 from capture import signal_scout
 from integrations import gemini
+
+
+@pytest.fixture(autouse=True)
+def legacy_mode(monkeypatch):
+    from backend.config import settings
+    monkeypatch.setattr(settings, "analysis_mode", "LOCAL_ONLY")
 
 
 def test_continuous_counts_keep_unverified_totals_null(tmp_path, monkeypatch):

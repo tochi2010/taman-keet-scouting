@@ -4,9 +4,12 @@ from pathlib import Path
 from threading import Lock
 from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from .config import ROOT, settings
+from .web_bridge import router as web_router
+from integrations import web_queue
+from integrations.google_exchange import connection_settings
 from .db import connect, init_db, rows
 from .schemas import EventCreate, MatchCreate, ObservationCreate, ReviewResolve
 from .analytics import team_rankings
@@ -18,6 +21,7 @@ from capture.signal_scout import missing_match_fields, resume_pending_analyses, 
 
 app = FastAPI(title="Taman Keet AI Scout", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
+app.include_router(web_router)
 app.mount("/static", StaticFiles(directory=str(ROOT / "frontend")), name="static")
 
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -28,7 +32,20 @@ def one(sql, params=()):
 @app.on_event("startup")
 def startup():
     init_db()
-    resume_pending_analyses(capture_service.log)
+    if settings.gemini_web:
+        web_queue.start_worker()
+    else:
+        resume_pending_analyses(capture_service.log)
+
+@app.on_event("shutdown")
+def shutdown():
+    if settings.gemini_web:
+        web_queue.stop_worker()
+
+
+def require_legacy():
+    if settings.gemini_web:
+        raise HTTPException(409, "Este análisis solo está disponible en los modos anteriores")
 
 @app.get("/", response_class=HTMLResponse)
 def home(): return (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
@@ -42,6 +59,13 @@ def status():
 
 @app.get("/api/providers")
 def providers():
+    if settings.gemini_web:
+        config = connection_settings()
+        return [
+            {"name": "Gemini Web", "ready": True, "capabilities": ["Adjunto y envío manual en navegador"]},
+            {"name": "Google Drive", "ready": config["driveFolder"] and config["oauthToken"], "capabilities": ["Subida de MP4"]},
+            {"name": "Gmail", "ready": config["recipient"] and config["oauthToken"], "capabilities": ["Avisos automáticos"]},
+        ]
     return [{"name":"local","ready":True,"capabilities":["frames","metadata","rules","export"]},{"name":"gemini","ready":bool(settings.gemini_api_key),"capabilities":["video","images"]},{"name":"nvidia","ready":bool(settings.nvidia_api_key),"capabilities":["segunda revisión visual","conflictos","suplementos con evidencia"]},{"name":"twitch","ready":bool(settings.twitch_client_id and settings.twitch_client_secret),"capabilities":["live","vod"]}]
 
 @app.get("/api/ftcscout/events/today")
@@ -64,7 +88,7 @@ def stop_stream(): return capture_service.stop()
 def stream_status(): return capture_service.status()
 
 @app.get("/api/streams/reports")
-def stream_reports(all_reports: bool = False):
+def stream_reports(all_reports: bool = False, web_only: bool = False):
     folder = ROOT / settings.recordings_dir
     result = []
     paths = sorted(folder.glob("partido_*.json"), key=lambda file: file.stat().st_mtime, reverse=True)
@@ -72,6 +96,8 @@ def stream_reports(all_reports: bool = False):
         try:
             report = json.loads(path.read_text(encoding="utf-8"))
         except (ValueError, OSError):
+            continue
+        if web_only and not web_queue.is_web_report(report):
             continue
         analysis = report.get("analysis") or {}
         pending = missing_match_fields(report) if analysis else report.get("pending_fields", [])
@@ -85,6 +111,11 @@ def stream_reports(all_reports: bool = False):
                 stage = f"Cobertura parcial · {failures} revisiones pendientes"
         result.append({
             "id": path.stem,
+            "webJob": web_queue.snapshot(report),
+            "webResult": ({
+                "redScore": analysis.get("redScore"), "blueScore": analysis.get("blueScore"),
+                "redTeams": analysis.get("redTeams"), "blueTeams": analysis.get("blueTeams"),
+            } if (report.get("web_job") or {}).get("state") == "VALIDATED" else None),
             "status": status,
             "pendingFields": pending,
             "stage": stage,
@@ -113,6 +144,12 @@ def stream_report(report_id: str, compact: bool = False):
             "source", "analysis", "reviewed_analysis", "nvidia_review", "local_vision", "local_nim_review",
             "analysis_revisions", "official_review",
         )}
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if web_queue.is_web_report(report):
+        report["web_job"] = web_queue.snapshot(report)
+        if report.get("raw_analysis"):
+            report["raw_analysis"].pop("replyToken", None)
+        return JSONResponse(report, headers={"Cache-Control": "no-store"})
     return FileResponse(path, media_type="application/json")
 
 
@@ -150,8 +187,9 @@ def stream_report_video(report_id: str):
 
 @app.get("/api/streams/reports/{report_id}/processed-frame")
 def stream_report_processed_frame(report_id: str, at: float | None = None):
-    """Actual decoded clip frame, with ONLY calibrated zones overlaid."""
+    """Return a decoded clip frame with calibrated zones for legacy modes."""
     path = signal_report_path(report_id)
+    require_legacy()
     clip = path.with_suffix(".mp4")
     if not clip.is_file():
         raise HTTPException(404, "El clip aún no está disponible")
@@ -228,6 +266,7 @@ def local_vision_config():
 
 @app.post("/api/streams/reports/{report_id}/local-vision")
 def run_local_vision(report_id: str):
+    require_legacy()
     from capture.local_vision import analyze_clip
     path = signal_report_path(report_id)
     clip = path.with_suffix(".mp4")
@@ -264,6 +303,7 @@ def run_local_vision(report_id: str):
 
 @app.post("/api/streams/reports/{report_id}/review-local-with-nim")
 def review_local_with_nim(report_id: str):
+    require_legacy()
     if not settings.nvidia_api_key:
         raise HTTPException(503, "Configura NVIDIA_API_KEY localmente")
     path = signal_report_path(report_id)
@@ -302,6 +342,10 @@ def retry_stream_report(report_id: str, background_tasks: BackgroundTasks):
         raise HTTPException(404, "El recorte ya no está disponible")
     with report_retry_lock:
         report = json.loads(path.read_text(encoding="utf-8"))
+        if web_queue.is_web_report(report):
+            raise HTTPException(409, "Usa las acciones del partido en el panel Gemini Web")
+        if settings.gemini_web and report.get("analysis"):
+            raise HTTPException(409, "El informe previo se conserva")
         if report["status"] not in {"AI_FAILED", "LOCAL_TEST", "NEEDS_REVIEW", "INCOMPLETE"}:
             raise HTTPException(409, "El informe ya se está analizando o está listo")
         if report.get("error"):
@@ -329,6 +373,7 @@ def stream_frame():
 
 @app.post("/api/ai/analyze-current-frame")
 def analyze_current_frame(persist: bool = False, match_id: int | None = None):
+    require_legacy()
     info=capture_service.status()
     if not info["output"]: raise HTTPException(404, "No hay captura disponible")
     try:
@@ -362,6 +407,7 @@ def analyze_current_frame(persist: bool = False, match_id: int | None = None):
 
 @app.post("/api/ai/pit/{team_number}")
 def analyze_pit(team_number: int):
+    require_legacy()
     if team_number != 21229: raise HTTPException(404, "Todavía no hay una fuente de pit verificada para este equipo")
     source="https://www.youtube.com/watch?v=lV66NXFngQs"
     evidence=("Descripción del vídeo del robot 21229 Quality Control publicado por FUN Robotics Network: "
@@ -400,6 +446,7 @@ def analyze_match(match_id:int):
     recording=one("SELECT * FROM recordings WHERE id=?",(match["recording_id"],)) if match["recording_id"] else None
     metadata={"frames":None,"fps":None,"duration_seconds":None,"backend":"metadata-only"}
     if recording:
+        require_legacy()
         try:
             import cv2
             cap=cv2.VideoCapture(str(ROOT / recording["path"]))

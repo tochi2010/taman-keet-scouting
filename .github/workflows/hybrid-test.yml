@@ -27,4 +27,5 @@ jobs:
       - name: Validate Capture AI JavaScript
         run: |
           node --check frontend/app.js
+          node --check frontend/gemini-web.js
           node --check frontend/match-viewer.js

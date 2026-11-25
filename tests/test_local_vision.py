@@ -1,9 +1,17 @@
+import pytest
+
 import json
 
 import cv2
 import numpy as np
 
 from capture.local_vision import HiveState, _phase, analyze_clip
+
+
+@pytest.fixture(autouse=True)
+def legacy_mode(monkeypatch):
+    from backend.config import settings
+    monkeypatch.setattr(settings, "analysis_mode", "LOCAL_ONLY")
 
 
 def test_state_machine_counts_only_confirmed_transitions():

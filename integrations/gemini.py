@@ -25,6 +25,7 @@ Solo llena red_teams/blue_teams cuando el marcador o la presentación del partid
 Pit scouting y valoración subjetiva no se pueden obtener de un único frame: déjalos null."""
 
 def analyze_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
+    settings.require_legacy_analysis()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY no está configurada")
     body = {"contents": [{"role": "user", "parts": [{"inline_data": {"mime_type": mime_type, "data": base64.b64encode(image_bytes).decode("ascii")}}, {"text": PROMPT}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1}}
@@ -44,6 +45,7 @@ def analyze_image(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
     raise RuntimeError(f"Gemini no tiene disponible ningún modelo configurado: {last_error or '404'}")
 
 def analyze_pit_evidence(team_number: int, evidence: str) -> dict:
+    settings.require_legacy_analysis()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY no está configurada")
     prompt = (f"Extrae datos del robot FTC {team_number} únicamente de esta evidencia. "
@@ -154,6 +156,7 @@ def clip_for_gemini(clip):
 
 
 def analyze_match_clip(clip, *, focus=None, fields=None, fps=None, roster=None):
+    settings.require_legacy_analysis()
     if not settings.gemini_api_key:
         raise RuntimeError("GEMINI_API_KEY no está configurada")
     prompt = """Analiza este recorte BIOBUZZ con audio como evidencia auxiliar. Devuelve JSON en español con

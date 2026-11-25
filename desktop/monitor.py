@@ -342,6 +342,8 @@ class DesktopMonitor:
 
 
 def main(argv=None):
+    from backend.config import settings
+    settings.require_legacy_analysis()
     parser = argparse.ArgumentParser(description="Taman Keet desktop CV visualization")
     parser.add_argument("--file", type=Path, help="Video local en vez de Captura AI")
     args = parser.parse_args(argv)

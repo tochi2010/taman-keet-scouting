@@ -162,6 +162,9 @@ def finish_match(directory, segments, recording_dir, interval, source, log, send
               "clip": str(clip), "status": "QUEUED" if send_ai else "LOCAL_TEST", "analysis": None}
     if send_ai:
         result["analysis_stage"] = "En cola"
+    if send_ai and settings.gemini_web:
+        result["analysis_mode"] = "GEMINI_WEB_DRIVE"
+        result["clip_duration"] = end - max(start - 1, segments[0][1])
     if event:
         result["event_code"] = event
     save_report(report, result)
@@ -221,7 +224,9 @@ def missing_match_fields(result):
     official = result.get("official_review") or {}
     official_rows = {row["teamNumber"]: row for row in official.get("robots", [])}
     fields = {field for _, _, _, group in PHASES for field in group}
-    duration = result.get("results_seconds", 0) - max(0, result.get("start_seconds", 0) - 1)
+    duration = result.get("clip_duration")
+    if duration is None:
+        duration = result.get("results_seconds", 0) - max(0, result.get("start_seconds", 0) - 1)
     rows = {row["teamNumber"]: row for row in reviewable_analysis(analysis, duration)["robots"]}
     missing = []
     for side in ("red", "blue"):
@@ -245,6 +250,7 @@ def missing_match_fields(result):
 
 
 def submit_clip(clip, report, result, log):
+    settings.require_legacy_analysis()
     try:
         result["status"] = "ANALYZING"
         result["analysis_stage"] = "Visión local"
@@ -349,45 +355,13 @@ def submit_clip(clip, report, result, log):
         log(f"Análisis disponible: {report.name}")
 
 
-def submit_web_clip(clip, report, result, log):
-    """One nonblocking queue step; no local robot analysis or AI API calls."""
-    from integrations.drive_bridge import publish, read_result
-    if not settings.google_drive_path:
-        raise RuntimeError("Configura GOOGLE_DRIVE_PATH")
-    root = Path(settings.google_drive_path)
-    if not root.is_dir():
-        raise RuntimeError("La carpeta sincronizada de Drive no existe")
-    publish(root, clip)
-    result.update(status="WAITING_RETRY", analysis_stage="Gemini Web: esperando JSON")
-    incoming = root / "03_Resultados_JSON" / (clip.stem + ".json")
-    if not incoming.is_file():
-        save_report(report, result)
-        return False
-    duration = result["results_seconds"] - max(0, result["start_seconds"] - 1)
-    try:
-        raw, analysis = read_result(root, clip.stem, duration)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        result["error"] = f"JSON pendiente de corrección: {exc}"
-        save_report(report, result)
-        return False
-    if result.get("analysis") is not None:
-        result.setdefault("previous_analyses", []).append({
-            "raw_analysis": result.get("raw_analysis"), "analysis": result["analysis"],
-            "reviewed_analysis": result.get("reviewed_analysis"),
-        })
-    result.update(raw_analysis=raw, analysis=analysis,
-                  reviewed_analysis=copy.deepcopy(analysis), status="NEEDS_REVIEW",
-                  analysis_stage="Gemini Web: resultado recibido")
-    result.pop("error", None)
-    result.pop("retry_at", None)
-    result.pop("retry_attempt", None)
-    save_report(report, result)
-    log(f"Gemini Web: resultado disponible para {clip.name}")
-    return True
-
-
 def schedule_clip(clip, report, result, log):
     """Keep a single job per report, including while it waits for another pass."""
+    if settings.gemini_web:
+        from integrations.web_queue import enqueue
+        return enqueue(report, result)
+    if result.get("analysis_mode") == "GEMINI_WEB_DRIVE" or (result.get("analysis_stage") or "").startswith("Gemini Web:"):
+        return False
     key = str(Path(report).resolve()).casefold()
     with ANALYSIS_LOCK:
         if key in SCHEDULED_REPORTS:
@@ -401,18 +375,6 @@ def schedule_clip(clip, report, result, log):
         waiting = False
         try:
             current = json.loads(report.read_text(encoding="utf-8"))
-            if settings.analysis_mode.upper() == "GEMINI_WEB_DRIVE":
-                try:
-                    if not submit_web_clip(clip, report, current, log):
-                        current["retry_at"] = time.time() + 10
-                        save_report(report, current)
-                        defer(10)
-                        waiting = True
-                except Exception as exc:
-                    current.update(status="AI_FAILED", analysis_stage="Gemini Web: error", error=str(exc))
-                    save_report(report, current)
-                    log(f"Gemini Web: {exc}")
-                return
             submit_clip(clip, report, current, log)
             # Official reconciliation can update the report after submit_clip saves it.
             current = json.loads(report.read_text(encoding="utf-8"))
@@ -455,6 +417,8 @@ def schedule_clip(clip, report, result, log):
 
 def resume_pending_analyses(log=print):
     """Resume unfinished clips once, preserving any completed prior analysis."""
+    if settings.gemini_web:
+        return 0
     output = ROOT / settings.recordings_dir
     resumed = 0
     jobs = []
@@ -475,9 +439,8 @@ def resume_pending_analyses(log=print):
 
 
 def save_report(report, result):
-    pending = report.with_suffix(".tmp")
-    pending.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    pending.replace(report)
+    from integrations.drive_bridge import atomic_json
+    atomic_json(report, result)
 
 
 def match_number(number):

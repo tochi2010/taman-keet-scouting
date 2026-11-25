@@ -66,6 +66,7 @@ def _json_content(text):
 
 
 def analyze_video(clip, *, focus, fields, roster=None):
+    settings.require_legacy_analysis()
     if not settings.nvidia_api_key:
         raise RuntimeError("NVIDIA_API_KEY no está configurada")
     prompt = (
@@ -109,6 +110,7 @@ def analyze_video(clip, *, focus, fields, roster=None):
 
 
 def review_match_clip(clip, gemini_analysis):
+    settings.require_legacy_analysis()
     if not settings.nvidia_api_key:
         return {"status": "SKIPPED", "reason": "NVIDIA_API_KEY no está configurada"}
     frames = _sample_frames(Path(clip))
@@ -135,6 +137,7 @@ def review_match_clip(clip, gemini_analysis):
 
 
 def analyze_start_positions(clip, *, focus, roster):
+    settings.require_legacy_analysis()
     frames = _sample_frames(Path(clip), [0, 0.4, 0.8, 1.2, 2, 3, 5, 7])
     parsed = _request_images(
         focus + f" Equipos y alianzas: {roster}. Devuelve solo JSON con robots, una lista de "
@@ -148,6 +151,7 @@ def analyze_start_positions(clip, *, focus, roster):
 
 
 def _request_images(prompt, frames):
+    settings.require_legacy_analysis()
     if not settings.nvidia_api_key:
         raise RuntimeError("NVIDIA_API_KEY no está configurada")
     content = [{"type": "text", "text": prompt}]
@@ -219,6 +223,7 @@ def review_local_hive_candidates(clip, candidates):
     This never creates official scores or attributes a TIP without direct evidence.
     The caller must explicitly initiate cloud review. Maximum 6 events/call.
     """
+    settings.require_legacy_analysis()
     selected = [
         item for item in candidates[:6]
         if isinstance(item, dict)

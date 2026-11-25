@@ -118,6 +118,8 @@ def _phase(second, auto_start):
 
 
 def analyze_clip(clip, config_file=DEFAULT_CONFIG, sample_fps=6, progress=None):
+    from backend.config import settings
+    settings.require_legacy_analysis()
     clip, config_file = Path(clip), Path(config_file)
     result = {
         "status": "CALIBRATION_REQUIRED", "model": "opencv-hive-state-v1",

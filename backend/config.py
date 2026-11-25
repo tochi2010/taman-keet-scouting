@@ -1,4 +1,5 @@
 from pathlib import Path
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,7 +9,16 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/scout.db"
     host: str = "127.0.0.1"
     port: int = 8000
-    analysis_mode: str = "LOCAL_ONLY"
+    analysis_mode: str = "GEMINI_WEB_DRIVE"
+    google_drive_folder_id: str | None = None
+    google_oauth_client_file: str | None = None
+    google_oauth_token_file: str | None = None
+    gmail_scouting_address: str | None = None
+    gemini_gmail_monitor_enabled: bool = False
+    gemini_max_inflight: int = Field(default=15, ge=1)
+    gemini_result_poll_seconds: int = Field(default=10, ge=1)
+    gemini_result_timeout_seconds: int = Field(default=600, ge=1)
+    allow_paid_api_fallback: bool = False
     google_drive_path: str | None = None
     gemini_api_key: str | None = None
     nvidia_api_key: str | None = None
@@ -20,6 +30,14 @@ class Settings(BaseSettings):
     exports_dir: str = "exports"
     max_workers: int = 1
     paid_budget_usd: float = 0
+    @property
+    def gemini_web(self):
+        return self.analysis_mode.strip().upper() == "GEMINI_WEB_DRIVE"
+
+    def require_legacy_analysis(self):
+        if self.gemini_web:
+            raise RuntimeError("Modo Gemini Web: análisis local y APIs de IA desactivados")
+
     model_config = SettingsConfigDict(env_file=(ROOT / "API_KEYS.txt", ROOT / ".env"),
                                       env_ignore_empty=True, extra="ignore")
 

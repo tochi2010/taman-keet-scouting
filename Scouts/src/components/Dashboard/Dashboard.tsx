@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useScoutStore } from '../../store/useScoutStore'
 import { useEventStore } from '../../store/useEventStore'
 import { computeTeamStats, numericFieldsOf } from '../../lib/teamStats'
@@ -20,6 +20,64 @@ const BREAKDOWN_LABELS: Record<string, string> = {
   foulPoints: 'Faltas del rival (oficial)',
   penaltyPointsCommitted: 'Penalizaciones cometidas (oficial)',
   totalPointsNp: 'Puntaje sin penalización (oficial)',
+}
+
+type GeminiReport = {
+  id: string
+  matchNumber: string | null
+  webResult: {
+    redTeams: number[]
+    blueTeams: number[]
+    redScore: number | null
+    blueScore: number | null
+  } | null
+}
+
+function GeminiReports() {
+  const [reports, setReports] = useState<GeminiReport[]>([])
+  const api = import.meta.env.VITE_SCOUT_API ?? '/ai-api'
+  useEffect(() => {
+    const controller = new AbortController()
+    async function refresh() {
+      try {
+        const response = await fetch(api + '/api/streams/reports?all_reports=true&web_only=true', {
+          signal: controller.signal,
+        })
+        if (!response.ok) return
+        const rows = await response.json() as GeminiReport[]
+        setReports(rows.filter(row => row.webResult).slice(0, 8))
+      } catch {
+        // Scouts can keep displaying local data while Capture AI is offline.
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(refresh, 10000)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+    }
+  }, [api])
+
+  if (!reports.length) return null
+  return (
+    <section className="flex flex-col gap-3 rounded-[18px] bg-n215 p-[18px]">
+      <h2 className="text-lg font-bold">Resultados de Gemini Web</h2>
+      <p className="text-sm text-n75">JSON validado · pendiente de revisión de scouting</p>
+      <ul className="flex flex-col gap-2">
+        {reports.map(({ id, matchNumber, webResult }) => webResult && (
+          <li key={id} className="flex flex-wrap items-baseline justify-between gap-2">
+            <a className="underline" href={api + '/api/streams/reports/' + id} target="_blank" rel="noreferrer">
+              {matchNumber ? 'Partido ' + matchNumber : id}
+            </a>
+            <span className="text-sm">
+              Rojo ({webResult.redTeams.join(', ')}) {webResult.redScore ?? '—'} ·{' '}
+              Azul ({webResult.blueTeams.join(', ')}) {webResult.blueScore ?? '—'}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }
 
 export function Dashboard() {
@@ -84,6 +142,8 @@ export function Dashboard() {
         </span>
       </div>
 
+      <GeminiReports />
+
       {/* Sin scouting manual todavía se puede ver el OPR del evento ya sincronizado
           (partidos oficiales jugados) — solo si no hay ninguna de las dos fuentes no hay nada que mostrar. */}
       {!hasData ? (
@@ -122,7 +182,9 @@ export function Dashboard() {
 
           <MatchPredictor scoutedTeams={scoutedTeams} oprTeams={oprTeams} allianceSize={config.mode === 'FRC' ? 3 : 2} />
 
-          {/* Sin scouting manual todavía, clasifica con OPR para no perder el
+          <GeminiReports />
+
+      {/* Sin scouting manual todavía, clasifica con OPR para no perder el
               PickList justo cuando el evento recién se sincronizó. */}
           <Picklist teams={stats.length > 0 ? scoutedTeams : oprTeams} eventId={eventId} />
         </div>
