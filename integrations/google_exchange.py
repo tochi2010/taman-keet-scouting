@@ -68,7 +68,10 @@ class GoogleExchange:
                 request = Request(session)
                 credential.refresh(lambda **kwargs: request(timeout=30, **kwargs))
             save_token(local_path(settings.google_oauth_token_file), credential)
-        self.drive = build("drive", "v3", http=AuthorizedHttp(credential, http=Http(timeout=60)), cache_discovery=False)
+        drive_http = Http(timeout=60)
+        # Drive uses 308 for resumable upload progress, without a Location header.
+        drive_http.redirect_codes = drive_http.redirect_codes - {308}
+        self.drive = build("drive", "v3", http=AuthorizedHttp(credential, http=drive_http), cache_discovery=False)
         self.gmail = build("gmail", "v1", http=AuthorizedHttp(credential, http=Http(timeout=30)), cache_discovery=False)
 
     def new_id(self):

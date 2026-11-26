@@ -208,3 +208,17 @@ def test_experimental_monitor_includes_job_prompt_without_claiming_execution(wor
     assert path.stem in transport.task_prompt
     assert state["token"] in transport.task_prompt
     assert "scoreboardEvidence" in transport.task_prompt
+
+
+def test_drive_resumable_status_is_not_followed_as_redirect(monkeypatch):
+    from types import SimpleNamespace
+    from integrations import google_exchange
+
+    monkeypatch.setattr(settings, "google_drive_folder_id", "test_folder")
+    monkeypatch.setattr(settings, "gmail_scouting_address", "scouting@example.com")
+    monkeypatch.setattr(google_exchange, "credentials", lambda: SimpleNamespace(valid=True))
+    monkeypatch.setattr(google_exchange, "build", lambda service, version, *, http, **kwargs: http.http)
+    transport = google_exchange.GoogleExchange()
+    assert 308 not in transport.drive.redirect_codes
+    assert 307 in transport.drive.redirect_codes
+    assert transport.drive.timeout == 60
