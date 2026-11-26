@@ -52,7 +52,17 @@ El monitor puede disparar una Tarea por correo. La conexión de Google Workspace
 
 Google publica un máximo de **15 Tareas en ejecución** y **50 programaciones activas** de Tareas con AI Pro o Ultra. Las ejecuciones pueden retrasarse y los límites de uso dependen de la carga. Las acciones programadas de chat son otra función, con un máximo de 10 agendas. Google publica hasta 2 GB por video y una hora total de video adjunto para AI Pro. `GEMINI_MAX_INFLIGHT` limita los trabajos activos de esta cola de manera experimental. No expresa solicitudes por minuto. Por omisión, la cola comprueba resultados cada 10 segundos y empieza el plazo de 600 segundos al registrar el envío manual o al confirmar Gmail el aviso experimental. Los JSON tardíos siguen siendo válidos. [Límites de Tareas](https://support.google.com/gemini/answer/17094710) · [Agendas del chat](https://support.google.com/gemini/answer/16316416) · [Límites de adjuntos](https://support.google.com/gemini/answer/14903178)
 
-Prueba real: el recorte `partido_b92f3d2ce3c8.mp4` (3 min 40 s) se subió a Drive como archivo privado. El chat de la cuenta personal reconoció el nombre del archivo al recibir el enlace y solicitó conectar Workspace. No leyó fotogramas ni devolvió el JSON pedido. La sesión personal disponible no mostraba el selector Tarea ni un plan AI Pro confirmado. La ejecución del monitor y el envío desde Gmail OAuth quedan pendientes de comprobar con la cuenta autorizada.
+### Resultado de la prueba real
+
+Se comprobó OAuth con los permisos de Drive y Gmail, la subida privada de un partido de 3 min 40 s y la recepción del aviso en Gmail. Para una carpeta preexistente que devuelve `404` con `drive.file`, el asistente puede crear una carpeta autorizada. Luego puedes mover esa carpeta desde Drive al destino con tu propia sesión.
+
+Gemini Web no devolvió un análisis al recibir el enlace privado. Al adjuntar el MP4 original, Hydrogen y Neon informaron que no podían abrir sus fotogramas. Una copia del mismo partido grabada en H.264 Baseline a 30 fps con audio AAC sí devolvió el JSON al adjuntarla en un chat nuevo con Neon. Después de pegarla en Captura AI, la cola confirmó cuatro robots, trayectorias y evidencias según el esquema. Los datos siguen sujetos a revisión de scouting.
+
+Si Gemini muestra el mismo error con el MP4 original, esta conversión solo cambia el formato de video y audio. Adjunta la copia y usa las instrucciones del partido original para conservar su identificador. La tarea con disparador y devolución automáticos sigue sin verificarse.
+
+```powershell
+ffmpeg -n -i partido.mp4 -vf "fps=30,scale=854:480,setsar=1" -c:v libx264 -preset ultrafast -profile:v baseline -pix_fmt yuv420p -crf 26 -c:a aac -ar 48000 -b:a 96k -map_metadata -1 -movflags +faststart partido_compatible.mp4
+```
 
 ## Modos anteriores
 
