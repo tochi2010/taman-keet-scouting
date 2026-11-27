@@ -18,7 +18,7 @@ import {
 import { validateMatchEntry, type MatchEntry } from '../lib/db'
 import { compressMatch } from '../lib/qr'
 import { QrCode } from './QrCode'
-import { importAiMatches } from '../lib/aiBridge'
+import { importAiMatches, importCaptureReports, scanGeminiInbox, submitGeminiFile, type GeminiFileStatus } from '../lib/aiBridge'
 
 const QrScanner = lazy(() => import('./QrScanner').then((m) => ({ default: m.QrScanner })))
 const SyncPanel = lazy(() => import('./SyncPanel').then((m) => ({ default: m.SyncPanel })))
@@ -45,7 +45,7 @@ function download(filename: string, content: string, mime: string) {
   URL.revokeObjectURL(url)
 }
 
-export function MatchList() {
+export function MatchList({ openCapture }: { openCapture: () => void }) {
   const { config, matches, removeMatch, addMatch, clearData } = useScoutStore()
   const fileRef = useRef<HTMLInputElement>(null)
   const [copied, setCopied] = useState(false)
@@ -57,26 +57,63 @@ export function MatchList() {
   const [confirmClear, setConfirmClear] = useState(false)
   const syncStatus = useSyncStore((s) => s.status)
 
-  async function handleImport(file: File) {
+  async function handleImport(files: File[]) {
+    setImportingAi(true)
     try {
-      const parsed: unknown = JSON.parse(await file.text())
-      if (!Array.isArray(parsed)) throw new Error('El archivo debe ser un arreglo de partidos.')
       let imported = 0
       let skipped = 0
-      for (const raw of parsed) {
-        const m = validateMatchEntry(raw)
-        // un gameId distinto quedaría invisible tras recargar (listMatches filtra por juego)
-        if (m.gameId !== config.gameId) {
-          skipped++
-          continue
+      const errors: string[] = []
+      const gemini = new Map<string, { status: GeminiFileStatus; filename: string }>()
+      for (const file of files) {
+        try {
+          const parsed: unknown = await file.text().then(text => {
+            try { return JSON.parse(text) as unknown } catch { return undefined }
+          })
+          if (!Array.isArray(parsed)) {
+            if (file.size > 2_000_000) throw new Error('El resultado de Gemini supera 2 MB.')
+            if (config.gameId !== 'ftc-biobuzz-2026') {
+              throw new Error('Selecciona el juego FTC BIOBUZZ para importar resultados de Gemini.')
+            }
+            const status = await submitGeminiFile(file)
+            gemini.set(status.id, { status, filename: file.name })
+            continue
+          }
+          for (const raw of parsed) {
+            const m = validateMatchEntry(raw)
+            if (m.gameId !== config.gameId) {
+              skipped++
+              continue
+            }
+            await addMatch(m)
+            imported++
+          }
+        } catch (e) {
+          errors.push(`${file.name}: ${e instanceof Error ? e.message : 'archivo inválido'}`)
         }
-        await addMatch(m)
-        imported++
       }
-      setImportMsg(`✓ ${imported} importados${skipped ? `, ${skipped} omitidos (otro juego)` : ''}`)
+      const validated = new Set<string>()
+      const notices: string[] = []
+      for (const [id, { status, filename }] of gemini) {
+        if (status.state === 'VALIDATED') validated.add(id)
+        else if (status.state === 'PARTIAL') notices.push(`${filename}: faltan los equipos ${status.missing?.join(', ')}.`)
+        else errors.push(`${filename}: ${status.error || 'El resultado no pasó la validación.'}`)
+      }
+      if (validated.size) {
+        const captured = await importCaptureReports(validated)
+        const saved = await saveAiEntries(captured)
+        imported += saved.addedMatches
+        if (!captured.matches.length) notices.push('El resultado se validó, pero no trae un número de partido utilizable.')
+        else if (!saved.addedMatches) notices.push('Los registros de Gemini ya están en Scouting.')
+      }
+      setImportMsg([
+        imported ? `✓ ${imported} registros de partido importados.` : '',
+        skipped ? `${skipped} omitidos (otro juego).` : '',
+        ...notices, ...errors,
+      ].filter(Boolean).join('\n') || 'No había registros para importar.')
     } catch (e) {
       setImportMsg(`✗ Import falló: ${e instanceof Error ? e.message : 'archivo inválido'}`)
     } finally {
+      setImportingAi(false)
       // sin esto, elegir el mismo archivo otra vez no dispara onChange
       if (fileRef.current) fileRef.current.value = ''
     }
@@ -88,16 +125,14 @@ export function MatchList() {
     setTimeout(() => setCopied(false), 1500)
   }
 
-  async function handleAiImport() {
-    setImportingAi(true)
-    try {
-      const { matches: entries, pits } = await importAiMatches()
+  async function saveAiEntries({ matches: entries, pits }: Awaited<ReturnType<typeof importAiMatches>>) {
       const existing = new Map(useScoutStore.getState().matches.map((match) => [match.id, match]))
       let addedMatches = 0
       for (const entry of entries.filter((row) => row.gameId === config.gameId)) {
         const current = existing.get(entry.id)
         if (!current) {
           await addMatch(entry)
+          existing.set(entry.id, entry)
           addedMatches++
           continue
         }
@@ -127,9 +162,23 @@ export function MatchList() {
         await pitStore.saveReport({ ...pit, values: { ...missing, ...current?.values } })
         addedPits++
       }
-      setImportMsg(addedMatches || addedPits ? `✓ ${addedMatches} registros de partido y ${addedPits} pits importados para revisión.` :
-        entries.length ? 'No hay registros nuevos para el juego seleccionado.' :
-        'No hay partidos analizados por Gemini para importar todavía.')
+      return { addedMatches, addedPits }
+  }
+
+  async function handleAiImport() {
+    setImportingAi(true)
+    try {
+      const inbox = config.gameId === 'ftc-biobuzz-2026' ? await scanGeminiInbox() : null
+      const result = await importAiMatches()
+      const { addedMatches, addedPits } = await saveAiEntries(result)
+      const imported = addedMatches || addedPits ? `✓ ${addedMatches} registros de partido y ${addedPits} pits importados para revisión.` :
+        result.matches.length ? 'No hay registros nuevos para el juego seleccionado.' :
+        'Todavía no hay partidos completos y validados para importar.'
+      setImportMsg([
+        imported,
+        inbox?.pending ? 'Hay descargas recientes o en uso. Vuelve a pulsar Importar partidos en unos segundos.' : '',
+        inbox?.reviewFiles ? `${inbox.reviewFiles} archivos en la carpeta Por revisar. Cada uno tiene un .error.txt con el motivo.` : '',
+      ].filter(Boolean).join('\n'))
     } catch (e) {
       setImportMsg(`✗ Importación AI falló: ${e instanceof Error ? e.message : 'backend no disponible'}`)
     } finally { setImportingAi(false) }
@@ -169,7 +218,7 @@ export function MatchList() {
     ['Exportar JSON', DownloadSimpleIcon, () => download(`${config.gameId}-matches.json`, JSON.stringify(matches, null, 2), 'application/json')],
     ['Exportar CSV', FileCsvIcon, () => download(`${config.gameId}-matches.csv`, toCsv(matches, fieldIds), 'text/csv')],
     [copied ? '✓ Copiado' : 'Copiar', CopyIcon, handleCopy],
-    ['Importar JSON', UploadSimpleIcon, () => fileRef.current?.click()],
+      ['Importar JSON', UploadSimpleIcon, () => { if (!importingAi) fileRef.current?.click() }],
     ['Borrar datos', TrashIcon, () => setConfirmClear(true)],
   ]
 
@@ -186,17 +235,17 @@ export function MatchList() {
 
       <div className="flex flex-wrap gap-2">
         {config.mode === 'FTC' && (
-          <a href="http://127.0.0.1:8000/" target="_blank" rel="noreferrer"
+          <button onClick={openCapture}
             className="flex min-h-14 flex-[1_1_180px] items-center justify-center rounded-[14px] bg-n27 px-4 font-bold">
-            Captura automática
-          </a>
+            Captura y Gemini
+          </button>
         )}
         <button
           className="flex min-h-14 flex-[1_1_220px] items-center justify-center gap-2 rounded-[14px] bg-grn px-4 font-extrabold text-on-grn disabled:opacity-50"
           onClick={handleAiImport}
           disabled={importingAi}
         >
-          {importingAi ? 'Importando análisis…' : 'Importar análisis AI'}
+          {importingAi ? 'Importando partidos…' : 'Importar partidos'}
         </button>
         <button
           className="flex min-h-14 flex-[1_1_160px] items-center justify-center gap-2 rounded-[14px] bg-acc px-4 font-extrabold text-on-acc"
@@ -229,9 +278,10 @@ export function MatchList() {
         <input
           ref={fileRef}
           type="file"
-          accept="application/json"
+          accept=".json,.txt,.md,application/json"
+          multiple
           className="hidden"
-          onChange={(e) => e.target.files?.[0] && handleImport(e.target.files[0])}
+          onChange={(e) => { if (e.target.files?.length) void handleImport(Array.from(e.target.files)) }}
         />
       </div>
 
@@ -242,7 +292,7 @@ export function MatchList() {
           <button className="rounded-lg bg-acc px-3 py-2 text-on-acc" onClick={handleClearData}>Confirmar borrado total</button>
         </div>
       )}
-      {importMsg && <p className="text-sm font-bold text-n75">{importMsg}</p>}
+      {importMsg && <p role="status" className="whitespace-pre-line text-sm font-bold text-n75">{importMsg}</p>}
 
       {syncing && (
         <Suspense fallback={null}>

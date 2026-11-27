@@ -63,11 +63,12 @@ async function fetchAi<T>(path: string): Promise<T> {
   return await response.json() as T
 }
 
-async function importCaptureReports() {
+export async function importCaptureReports(reportIds?: ReadonlySet<string>) {
   const summaries = await fetchAi<CaptureSummary[]>('/api/streams/reports?all_reports=true')
   const entries = new Map<string, MatchEntry>()
   const pits = new Map<number, PitReport>()
   for (const summary of summaries) {
+    if (reportIds && !reportIds.has(summary.id)) continue
     if (!['NEEDS_REVIEW', 'INCOMPLETE'].includes(summary.status)) continue
     const reportPath = `/api/streams/reports/${encodeURIComponent(summary.id)}`
     const report = await fetchAi<CaptureReport>(reportPath + '?compact=true')
@@ -173,6 +174,44 @@ async function importCaptureReports() {
     }
   }
   return { matches: [...entries.values()], pits: [...pits.values()] }
+}
+
+export async function publishedGeminiIds() {
+  const { ids } = await fetchAi<{ ids: string[] }>('/api/gemini-web-local/published')
+  return ids
+}
+
+export type GeminiFileStatus = {
+  id: string
+  state: 'PARTIAL' | 'VALIDATED' | 'INVALID'
+  missing?: number[]
+  error?: string | null
+}
+
+export async function submitGeminiFile(file: File, publish = false): Promise<GeminiFileStatus> {
+  const response = await fetch(API + '/api/gemini-web-local/manual-import' + (publish ? '?publish=true' : ''), {
+    method: 'POST',
+    headers: { 'X-Scouting-Action': 'gemini-manual-import', 'Content-Type': 'application/octet-stream' },
+    body: file,
+  })
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result) {
+    throw new Error(result?.detail || 'No se pudo validar el archivo en Captura AI.')
+  }
+  return result as GeminiFileStatus
+}
+
+export async function scanGeminiInbox(): Promise<{ pending: number; reviewFiles: number } | null> {
+  const response = await fetch(API + '/api/gemini-web-local/manual-inbox/scan', {
+    method: 'POST',
+    headers: { 'X-Scouting-Action': 'gemini-manual-import' },
+  })
+  if (response.status === 404) return null
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result) {
+    throw new Error(result?.detail || 'No se pudo revisar la carpeta de descargas.')
+  }
+  return result
 }
 
 function valueOf(value: BackendObservation['value']): number | boolean | string | null {

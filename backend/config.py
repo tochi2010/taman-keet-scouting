@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,6 +19,7 @@ class Settings(BaseSettings):
     gemini_max_inflight: int = Field(default=15, ge=1)
     gemini_result_poll_seconds: int = Field(default=10, ge=1)
     gemini_result_timeout_seconds: int = Field(default=600, ge=1)
+    gemini_manual_inbox: str | None = r"C:\Scouting" if os.name == "nt" else None
     allow_paid_api_fallback: bool = False
     google_drive_path: str | None = None
     gemini_api_key: str | None = None
@@ -34,8 +36,12 @@ class Settings(BaseSettings):
     def gemini_web(self):
         return self.analysis_mode.strip().upper() == "GEMINI_WEB_DRIVE"
 
+    @property
+    def gemini_web_local(self):
+        return self.analysis_mode.strip().upper() == "GEMINI_WEB_LOCAL"
+
     def require_legacy_analysis(self):
-        if self.gemini_web:
+        if self.gemini_web or self.gemini_web_local:
             raise RuntimeError("Modo Gemini Web: análisis local y APIs de IA desactivados")
 
     model_config = SettingsConfigDict(env_file=(ROOT / "API_KEYS.txt", ROOT / ".env"),

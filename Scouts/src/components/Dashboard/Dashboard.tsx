@@ -25,6 +25,8 @@ const BREAKDOWN_LABELS: Record<string, string> = {
 type GeminiReport = {
   id: string
   matchNumber: string | null
+  sourceUrl?: string | null
+  sourceName?: string | null
   webResult: {
     redTeams: number[]
     blueTeams: number[]
@@ -40,7 +42,7 @@ function GeminiReports() {
     const controller = new AbortController()
     async function refresh() {
       try {
-        const response = await fetch(api + '/api/streams/reports?all_reports=true&web_only=true', {
+        const response = await fetch(api + '/api/streams/reports?all_reports=true', {
           signal: controller.signal,
         })
         if (!response.ok) return
@@ -64,11 +66,14 @@ function GeminiReports() {
       <h2 className="text-lg font-bold">Resultados de Gemini Web</h2>
       <p className="text-sm text-n75">JSON validado · pendiente de revisión de scouting</p>
       <ul className="flex flex-col gap-2">
-        {reports.map(({ id, matchNumber, webResult }) => webResult && (
+        {reports.map(({ id, matchNumber, sourceUrl, sourceName, webResult }) => webResult && (
           <li key={id} className="flex flex-wrap items-baseline justify-between gap-2">
-            <a className="underline" href={api + '/api/streams/reports/' + id} target="_blank" rel="noreferrer">
+            <a className="underline" href={sourceUrl ?? api + '/api/streams/reports/' + id} target="_blank" rel="noreferrer" title={sourceName ?? undefined}>
               {matchNumber ? 'Partido ' + matchNumber : id}
             </a>
+            {sourceUrl && (
+              <a className="text-sm underline" href={api + '/api/streams/reports/' + id} target="_blank" rel="noreferrer">Ver informe</a>
+            )}
             <span className="text-sm">
               Rojo ({webResult.redTeams.join(', ')}) {webResult.redScore ?? '—'} ·{' '}
               Azul ({webResult.blueTeams.join(', ')}) {webResult.blueScore ?? '—'}

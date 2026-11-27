@@ -24,6 +24,25 @@
       <div id="geminiJobs" class="match-window-grid"></div>
       <p id="geminiFeedback" class="muted" role="status"></p>
     </section>
+    <section id="geminiLocalPanel" class="section-block" hidden>
+      <div class="section-head"><h2>Cola local de Gemini Web</h2><span id="geminiLocalQueueState" class="pill"></span></div>
+      <p id="geminiLocalConnection" class="muted"></p>
+      <p class="muted">El MP4 se guarda en esta computadora y queda disponible en la cola local. La carga no llama a ninguna API de IA.</p>
+      <div id="geminiLocalJobs" class="match-window-grid"></div>
+      <p id="geminiLocalFeedback" class="muted" role="status"></p>
+    </section>
+    <dialog id="geminiLocalResultDialog">
+      <form id="geminiLocalResultForm">
+        <h2>Importar resultado de Gemini</h2>
+        <label for="geminiLocalJson">Pega el objeto JSON del partido</label>
+        <textarea id="geminiLocalJson" rows="12" required spellcheck="false"></textarea>
+        <p id="geminiLocalResultError" role="alert"></p>
+        <div class="match-window-actions">
+          <button type="submit">Validar JSON</button>
+          <button type="button" id="closeGeminiLocalResult" class="secondary">Cerrar</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="geminiResultDialog">
       <form id="geminiResultForm">
         <h2>Importar resultado de Gemini</h2>
@@ -40,7 +59,20 @@
       <div class="section-head"><div><span class="step">1</span><h2>Fuente del partido</h2></div><span class="muted">YouTube, Twitch o archivo local</span></div>
       <div class="grid">
         <article><span class="card-kicker">ARCHIVO</span><h3>Importar video</h3><form id="upload"><input type="file" name="file" accept="video/*" required><button id="uploadButton">Importar MP4/VOD</button></form><p id="uploadMsg" class="muted"></p></article>
-        <article><span class="card-kicker">DIRECTO</span><h3>YouTube</h3><form id="youtubeLive"><input name="url" type="url" placeholder="Enlace público de YouTube" required><input name="name" placeholder="Nombre del evento" value="youtube_live"><button>Iniciar YouTube</button></form></article>
+        <article id="youtubeVideoCard" hidden>
+          <h3>Guardar video de YouTube</h3>
+          <form id="youtubeVideo">
+            <input name="url" type="url" aria-label="Enlace de YouTube" placeholder="Enlace del video publicado" required>
+            <p class="muted">Para una grabación larga, indica el tramo del partido. Por ejemplo, de 120 a 300 segundos.</p>
+            <div class="team-row">
+              <label>Inicio (segundos)<input name="start" type="number" min="0" step="1"></label>
+              <label>Fin (segundos)<input name="end" type="number" min="1" step="1"></label>
+            </div>
+            <button>Guardar MP4 y añadir a la cola</button>
+          </form>
+          <p id="youtubeVideoMsg" class="muted" role="status"></p>
+        </article>
+        <article><span class="card-kicker">DIRECTO</span><h3>YouTube en directo</h3><form id="youtubeLive"><input name="url" type="url" placeholder="Enlace de una transmisión en curso" required><input name="name" placeholder="Nombre del evento" value="youtube_live"><button>Iniciar captura en directo</button></form></article>
         <article><span class="card-kicker">DIRECTO</span><h3>Twitch</h3><form id="twitchLive"><input name="url" type="url" placeholder="https://twitch.tv/canal" required><input name="name" placeholder="Nombre del evento" value="twitch_live"><button>Iniciar Twitch</button></form><button type="button" id="stopLive" class="secondary">Detener captura</button><p id="liveMsg" class="muted">Los recortes se guardan en el disco E:.</p></article>
         <article><span class="card-kicker">MANUAL</span><h3>Crear match</h3><form id="match"><input name="match_number" placeholder="Match #" required><div class="team-row"><input name="red_1" placeholder="RED_1"><input name="red_2" placeholder="RED_2"></div><div class="team-row"><input name="blue_1" placeholder="BLUE_1"><input name="blue_2" placeholder="BLUE_2"></div><button>Guardar match</button></form></article>
       </div>

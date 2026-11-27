@@ -88,11 +88,15 @@ interface ScoutingDB extends DBSchema {
   }
 }
 
-let dbPromise: Promise<IDBPDatabase<ScoutingDB>> | null = null
+const databases = new Map<string, Promise<IDBPDatabase<ScoutingDB>>>()
+const configDatabase = 'scouting-db'
+const session = import.meta.env.VITE_SCOUT_DATA_SESSION?.trim()
+const matchDatabase = session ? `scouting-db-${session}` : configDatabase
 
-function getDb() {
+function getDb(name = matchDatabase) {
+  let dbPromise = databases.get(name)
   if (!dbPromise) {
-    dbPromise = openDB<ScoutingDB>('scouting-db', 2, {
+    dbPromise = openDB<ScoutingDB>(name, 2, {
       upgrade(db, oldVersion) {
         if (oldVersion < 1) {
           const matches = db.createObjectStore('matches', { keyPath: 'id' })
@@ -105,6 +109,7 @@ function getDb() {
         }
       },
     })
+    databases.set(name, dbPromise)
   }
   return dbPromise
 }
@@ -145,17 +150,17 @@ export async function clearAllScoutingData() {
 }
 
 export async function saveGameConfig(config: GameConfig) {
-  const db = await getDb()
+  const db = await getDb(configDatabase)
   await db.put('configs', config)
 }
 
 export async function loadGameConfig(gameId: string): Promise<GameConfig | undefined> {
-  const db = await getDb()
+  const db = await getDb(configDatabase)
   return db.get('configs', gameId)
 }
 
 export async function listGameConfigs(): Promise<GameConfig[]> {
-  const db = await getDb()
+  const db = await getDb(configDatabase)
   return db.getAll('configs')
 }
 

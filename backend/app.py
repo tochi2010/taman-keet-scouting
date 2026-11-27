@@ -6,9 +6,13 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from .config import ROOT, settings
-from .web_bridge import router as web_router
+from backend.config import ROOT, settings
+from backend.web_bridge import router as web_router
+from backend.web_bridge_local import import_inbox_result
+from backend.web_bridge_local import router as web_local_router
+from integrations import gemini_inbox
 from integrations import web_queue
+from integrations import web_queue_local
 from integrations.google_exchange import connection_settings
 from .db import connect, init_db, rows
 from .schemas import EventCreate, MatchCreate, ObservationCreate, ReviewResolve
@@ -17,11 +21,13 @@ from .exporter import export_all
 from .match_monitor import build_match_monitor
 from integrations.ftcscout import discover_todays_events
 from capture.service import capture_service
+from capture.source import source_url
 from capture.signal_scout import missing_match_fields, resume_pending_analyses, schedule_clip
 
 app = FastAPI(title="Taman Keet AI Scout", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(web_router)
+app.include_router(web_local_router)
 app.mount("/static", StaticFiles(directory=str(ROOT / "frontend")), name="static")
 
 def now(): return datetime.now(timezone.utc).isoformat()
@@ -34,6 +40,9 @@ def startup():
     init_db()
     if settings.gemini_web:
         web_queue.start_worker()
+    if settings.gemini_web_local:
+        web_queue_local.start_worker()
+        gemini_inbox.start_worker(import_inbox_result)
     else:
         resume_pending_analyses(capture_service.log)
 
@@ -41,10 +50,13 @@ def startup():
 def shutdown():
     if settings.gemini_web:
         web_queue.stop_worker()
+    if settings.gemini_web_local:
+        gemini_inbox.stop_worker()
+        web_queue_local.stop_worker()
 
 
 def require_legacy():
-    if settings.gemini_web:
+    if settings.gemini_web or settings.gemini_web_local:
         raise HTTPException(409, "Este análisis solo está disponible en los modos anteriores")
 
 @app.get("/", response_class=HTMLResponse)
@@ -65,6 +77,10 @@ def providers():
             {"name": "Gemini Web", "ready": True, "capabilities": ["Adjunto y envío manual en navegador"]},
             {"name": "Google Drive", "ready": config["driveFolder"] and config["oauthToken"], "capabilities": ["Subida de MP4"]},
             {"name": "Gmail", "ready": config["recipient"] and config["oauthToken"], "capabilities": ["Avisos automáticos"]},
+        ]
+    if settings.gemini_web_local:
+        return [
+            {"name": "Gemini Web Local", "ready": True, "capabilities": ["MP4 local · adjunto manual en navegador"]},
         ]
     return [{"name":"local","ready":True,"capabilities":["frames","metadata","rules","export"]},{"name":"gemini","ready":bool(settings.gemini_api_key),"capabilities":["video","images"]},{"name":"nvidia","ready":bool(settings.nvidia_api_key),"capabilities":["segunda revisión visual","conflictos","suplementos con evidencia"]},{"name":"twitch","ready":bool(settings.twitch_client_id and settings.twitch_client_secret),"capabilities":["live","vod"]}]
 
@@ -88,7 +104,7 @@ def stop_stream(): return capture_service.stop()
 def stream_status(): return capture_service.status()
 
 @app.get("/api/streams/reports")
-def stream_reports(all_reports: bool = False, web_only: bool = False):
+def stream_reports(all_reports: bool = False, web_only: bool = False, local_web_only: bool = False):
     folder = ROOT / settings.recordings_dir
     result = []
     paths = sorted(folder.glob("partido_*.json"), key=lambda file: file.stat().st_mtime, reverse=True)
@@ -98,6 +114,10 @@ def stream_reports(all_reports: bool = False, web_only: bool = False):
         except (ValueError, OSError):
             continue
         if web_only and not web_queue.is_web_report(report):
+            continue
+        if local_web_only and not web_queue_local.is_web_report(report):
+            continue
+        if (web_only or local_web_only) and not (web_queue.is_web_report(report) or web_queue_local.is_web_report(report)):
             continue
         analysis = report.get("analysis") or {}
         pending = missing_match_fields(report) if analysis else report.get("pending_fields", [])
@@ -109,18 +129,25 @@ def stream_reports(all_reports: bool = False, web_only: bool = False):
             failures = sum("error" in item for item in report.get("phase_observations") or [])
             if failures:
                 stage = f"Cobertura parcial · {failures} revisiones pendientes"
-        result.append({
-            "id": path.stem,
-            "webJob": web_queue.snapshot(report),
-            "webResult": ({
+        web_job = web_queue.snapshot(report) if web_queue.is_web_report(report) else web_queue_local.snapshot(report)
+        web_result = None
+        job_state = (report.get("web_job") or {}).get("state")
+        if job_state == "VALIDATED":
+            web_result = {
                 "redScore": analysis.get("redScore"), "blueScore": analysis.get("blueScore"),
                 "redTeams": analysis.get("redTeams"), "blueTeams": analysis.get("blueTeams"),
-            } if (report.get("web_job") or {}).get("state") == "VALIDATED" else None),
+            }
+        result.append({
+            "id": path.stem,
+            "webJob": web_job,
+            "webResult": web_result,
             "status": status,
             "pendingFields": pending,
             "stage": stage,
             "nextRetryAt": report.get("retry_at"),
             "matchNumber": analysis.get("matchNumber"),
+            "sourceUrl": source_url(report),
+            "sourceName": report.get("source_name"),
             "localNimReview": (report.get("local_nim_review") or {}).get("status", "NOT_RUN"),
             "localVision": {
                 "status": (report.get("local_vision") or {}).get("status", "NOT_RUN"),

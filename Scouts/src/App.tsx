@@ -7,6 +7,7 @@ import {
   GearSixIcon,
   HardDrivesIcon,
   ListChecksIcon,
+  VideoCameraIcon,
   WifiSlashIcon,
   WrenchIcon,
   type Icon,
@@ -15,18 +16,23 @@ import { useScoutStore } from './store/useScoutStore'
 import { usePitStore } from './store/usePitStore'
 import { useDisplayPrefsStore } from './store/useDisplayPrefsStore'
 import { BRAND, useTeam, mayaGlyphs } from './data/team'
+import { biobuzzConfig } from './data/biobuzzConfig'
 import { MatchForm } from './components/MatchForm'
 import { ConfigEditor } from './components/ConfigEditor'
 import { MatchList } from './components/MatchList'
+import { CaptureWorkspace } from './components/CaptureWorkspace'
 import { EventsTab } from './components/EventsTab'
 import { PitScouting } from './components/PitScouting'
+import { importCaptureReports, publishedGeminiIds } from './lib/aiBridge'
+import { loadGameConfig } from './lib/db'
 
 const Dashboard = lazy(() => import('./components/Dashboard/Dashboard').then((m) => ({ default: m.Dashboard })))
 
-type Tab = 'scout' | 'matches' | 'pit' | 'events' | 'dashboard' | 'admin'
+type Tab = 'scout' | 'capture' | 'matches' | 'pit' | 'events' | 'dashboard' | 'admin'
 
 const tabs: { id: Tab; label: string; icon: Icon }[] = [
   { id: 'scout', label: 'Scouting', icon: ClipboardTextIcon },
+  { id: 'capture', label: 'Captura', icon: VideoCameraIcon },
   { id: 'matches', label: 'Partidos', icon: ListChecksIcon },
   { id: 'pit', label: 'Pit', icon: WrenchIcon },
   { id: 'events', label: 'Eventos', icon: CalendarDotsIcon },
@@ -35,11 +41,13 @@ const tabs: { id: Tab; label: string; icon: Icon }[] = [
 ]
 
 export default function App() {
-  const { init, loaded, config, matches } = useScoutStore()
+  const { init, loaded, config, matches, setConfig } = useScoutStore()
   const initPit = usePitStore((s) => s.init)
   const { theme, accFRC, accFTC } = useDisplayPrefsStore()
   const team = useTeam()
-  const [tab, setTab] = useState<Tab>('scout')
+  const [tab, setTab] = useState<Tab>(() => (
+    new URLSearchParams(window.location.search).get('vista') === 'captura' ? 'capture' : 'scout'
+  ))
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW()
 
   useEffect(() => {
@@ -50,6 +58,52 @@ export default function App() {
     if (loaded) initPit()
   }, [loaded, initPit])
 
+  useEffect(() => {
+    if (!loaded || config.gameId !== 'ftc-biobuzz-2026') return
+    const session = import.meta.env.VITE_SCOUT_DATA_SESSION?.trim()
+    const receiptsKey = session ? `scouting.published-gemini.v1.${session}` : 'scouting.published-gemini.v1'
+    const receipts = new Set<string>()
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(receiptsKey) ?? '[]')
+      if (Array.isArray(saved)) {
+        for (const id of saved) if (typeof id === 'string') receipts.add(id)
+      }
+    } catch {
+      // A damaged receipt list can be rebuilt from existing match entries.
+    }
+    let stopped = false
+    let syncing = false
+    async function receivePublished() {
+      if (syncing) return
+      syncing = true
+      try {
+        for (const id of await publishedGeminiIds()) {
+          if (stopped || useScoutStore.getState().config.gameId !== 'ftc-biobuzz-2026') break
+          if (receipts.has(id)) continue
+          const { matches: entries } = await importCaptureReports(new Set([id]))
+          if (stopped || useScoutStore.getState().config.gameId !== 'ftc-biobuzz-2026') break
+          if (!entries.length) continue
+          const existing = new Set(useScoutStore.getState().matches.map(match => match.id))
+          for (const entry of entries) {
+            if (!existing.has(entry.id)) await useScoutStore.getState().addMatch(entry)
+          }
+          receipts.add(id)
+          localStorage.setItem(receiptsKey, JSON.stringify([...receipts]))
+        }
+      } catch {
+        // Offline use continues normally. The next poll retries pending publications.
+      } finally {
+        syncing = false
+      }
+    }
+    void receivePublished()
+    const timer = window.setInterval(receivePublished, 4000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [loaded, config.gameId])
+
   // Tema y acento viven en <html> para que los tokens lleguen también a modales y overlays
   useEffect(() => {
     document.documentElement.dataset.tk = theme
@@ -58,6 +112,13 @@ export default function App() {
 
   if (!loaded) {
     return <div className="p-8 text-center text-n72">Cargando…</div>
+  }
+
+  async function openCapturedMatches() {
+    if (config.gameId !== biobuzzConfig.gameId) {
+      await setConfig((await loadGameConfig(biobuzzConfig.gameId)) ?? biobuzzConfig)
+    }
+    setTab('matches')
   }
 
   const subtitle = `${config.gameName} · ${config.season}`
@@ -157,7 +218,8 @@ export default function App() {
 
         <main className="mx-auto max-w-[1240px] pb-24 sm:pb-8">
           {tab === 'scout' && <MatchForm />}
-          {tab === 'matches' && <MatchList />}
+          {tab === 'capture' && <CaptureWorkspace openMatches={openCapturedMatches} />}
+          {tab === 'matches' && <MatchList openCapture={() => setTab('capture')} />}
           {tab === 'pit' && <PitScouting />}
           {tab === 'events' && <EventsTab />}
           {tab === 'dashboard' && (

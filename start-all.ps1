@@ -63,11 +63,16 @@ try {
       Start-Sleep -Milliseconds 500
     }
   }
-  if (-not $NoBrowser) {
-    foreach ($service in $services) { Start-Process $service.Url }
-  }
   $health = Invoke-RestMethod "http://127.0.0.1:8000/api/health" -TimeoutSec 2
-  if ($health.mode.Trim() -ieq "GEMINI_WEB_DRIVE") { $NoDesktop = $true }
+  $manualWeb = $health.mode.Trim() -ieq "GEMINI_WEB_LOCAL"
+  if (-not $NoBrowser) {
+    if ($manualWeb) {
+      Start-Process "http://127.0.0.1:5173/?vista=captura"
+    } else {
+      foreach ($service in $services) { Start-Process $service.Url }
+    }
+  }
+  if ($manualWeb -or $health.mode.Trim() -ieq "GEMINI_WEB_DRIVE") { $NoDesktop = $true }
   if (-not $NoDesktop) {
     $pythonw = Join-Path $root ".venv\Scripts\pythonw.exe"
     if (-not (Test-Path -LiteralPath $pythonw)) {

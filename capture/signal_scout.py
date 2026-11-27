@@ -147,7 +147,7 @@ def segment_command(source):
     ]
 
 
-def finish_match(directory, segments, recording_dir, interval, source, log, send_ai, event=None):
+def finish_match(directory, segments, recording_dir, interval, source, log, send_ai, event=None, *, source_name=None):
     start, end = interval
     manifest = directory / "match.ffconcat"
     manifest.write_text("ffconcat version 1.0\n" + "".join(f"file {name}\n" for name, _, _ in segments))
@@ -167,6 +167,8 @@ def finish_match(directory, segments, recording_dir, interval, source, log, send
         result["clip_duration"] = end - max(start - 1, segments[0][1])
     if event:
         result["event_code"] = event
+    if source_name:
+        result["source_name"] = source_name
     save_report(report, result)
     log(f"Recorte guardado: {clip.name}")
     return clip, report, result
@@ -359,6 +361,9 @@ def schedule_clip(clip, report, result, log):
     """Keep a single job per report, including while it waits for another pass."""
     if settings.gemini_web:
         from integrations.web_queue import enqueue
+        return enqueue(report, result)
+    if settings.gemini_web_local:
+        from integrations.web_queue_local import enqueue
         return enqueue(report, result)
     if result.get("analysis_mode") == "GEMINI_WEB_DRIVE" or (result.get("analysis_stage") or "").startswith("Gemini Web:"):
         return False
@@ -800,7 +805,7 @@ def fill_from_previous_analysis(analysis, previous, official=None):
     add_observed_capabilities(analysis)
 
 
-def monitor(process, directory, detector, source, log=print, send_ai=True, on_clip=None, on_preview=None, event=None):
+def monitor(process, directory, detector, source, log=print, send_ai=True, on_clip=None, on_preview=None, event=None, *, source_name=None):
     output = ROOT / settings.recordings_dir
     playlist = directory / "segments.csv"
     playlist_offset = 0
@@ -842,7 +847,10 @@ def monitor(process, directory, detector, source, log=print, send_ai=True, on_cl
                     elif interval:
                         log(f"Pantalla de resultados detectada en {interval[1]:.1f} s.")
                         try:
-                            clip, report, result = finish_match(directory, segments, output, interval, source, log, send_ai, event)
+                            clip, report, result = finish_match(
+                                directory, segments, output, interval, source, log, send_ai, event,
+                                source_name=source_name,
+                            )
                             reports.append(report)
                             if on_clip:
                                 on_clip(clip)

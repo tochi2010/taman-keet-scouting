@@ -39,6 +39,7 @@ class CaptureService:
             raise RuntimeError("Falta calibrar la trompeta y el marcador")
         detector = SignalScout() if signal_mode else None
         self.detector = detector
+        source_name = name.strip()[:80]
         name = "".join(ch for ch in name if ch.isalnum() or ch in "-_")[:60] or "live"
         output = ROOT / settings.recordings_dir / f"{name}_{datetime.now():%Y%m%d_%H%M%S}.ts"
         self.signal_mode = signal_mode
@@ -66,7 +67,8 @@ class CaptureService:
                 try:
                     monitor(self.ffmpeg, Path(scratch.name), detector, url, self.log,
                             on_clip=lambda clip: setattr(self, "output", clip),
-                            on_preview=lambda frame: setattr(self, "preview", frame), event=event)
+                            on_preview=lambda frame: setattr(self, "preview", frame), event=event,
+                            source_name=source_name)
                 except Exception as exc:
                     self.log(f"Detector detenido: {exc}")
                     if self.process.poll() is None:

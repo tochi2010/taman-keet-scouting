@@ -1,7 +1,8 @@
 import {renderGemini, webMode, initGemini, enqueueVideo} from "./gemini-web.js";
+import {renderGeminiLocal, initGeminiLocal, enqueueLocalVideo, localWebMode} from "./gemini-web-local.js";
 const $=s=>document.querySelector(s); const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(url,opts){const r=await fetch(url,opts);if(!r.ok)throw new Error(await r.text());return r.json()}
-async function refresh(){const [s,m,p]=await Promise.all([api('/api/status'),api('/api/matches'),api('/api/providers')]);initGemini(s.mode);$('#health').textContent='Local listo';$('#health').style.color='var(--accent)';$('#cards').innerHTML=[['Matches',s.matches],['Procesados',s.processed],['En revisión',s.pending_reviews],['Modo',s.mode]].map(x=>'<div class="card"><span class="muted">'+x[0]+'</span><strong>'+esc(x[1])+'</strong></div>').join('');$('#matches').innerHTML=m.length?'<table><thead><tr><th>Match</th><th>Equipos</th><th>Estado</th><th>Confianza</th></tr></thead><tbody>'+m.map(x=>'<tr><td>'+esc(x.match_number)+'</td><td>R '+esc(x.red_1||'—')+' · '+esc(x.red_2||'—')+' / B '+esc(x.blue_1||'—')+' · '+esc(x.blue_2||'—')+'</td><td>'+esc(x.status)+'</td><td>'+Math.round(x.confidence*100)+'%</td></tr>').join('')+'</tbody></table>':'<p class="muted">Aún no hay matches. Importa un video y crea uno.</p>';$('#providers').innerHTML=p.map(x=>'<div class="provider"><strong>'+esc(x.name)+'</strong><div class="'+(x.ready?'ready':'not-ready')+'">'+(x.ready?'Disponible':'No configurado')+'</div><small class="muted">'+x.capabilities.join(' · ')+'</small></div>').join('')}
+async function refresh(){const [s,m,p]=await Promise.all([api('/api/status'),api('/api/matches'),api('/api/providers')]);initGemini(s.mode);initGeminiLocal(s.mode);$('#health').textContent='Local listo';$('#health').style.color='var(--accent)';$('#cards').innerHTML=[['Matches',s.matches],['Procesados',s.processed],['En revisión',s.pending_reviews],['Modo',s.mode]].map(x=>'<div class="card"><span class="muted">'+x[0]+'</span><strong>'+esc(x[1])+'</strong></div>').join('');$('#matches').innerHTML=m.length?'<table><thead><tr><th>Match</th><th>Equipos</th><th>Estado</th><th>Confianza</th></tr></thead><tbody>'+m.map(x=>'<tr><td>'+esc(x.match_number)+'</td><td>R '+esc(x.red_1||'—')+' · '+esc(x.red_2||'—')+' / B '+esc(x.blue_1||'—')+' · '+esc(x.blue_2||'—')+'</td><td>'+esc(x.status)+'</td><td>'+Math.round(x.confidence*100)+'%</td></tr>').join('')+'</tbody></table>':'<p class="muted">Aún no hay matches. Importa un video y crea uno.</p>';$('#providers').innerHTML=p.map(x=>'<div class="provider"><strong>'+esc(x.name)+'</strong><div class="'+(x.ready?'ready':'not-ready')+'">'+(x.ready?'Disponible':'No configurado')+'</div><small class="muted">'+x.capabilities.join(' · ')+'</small></div>').join('')}
 async function startLive(form){
   const f=new FormData(form);
   const q=new URLSearchParams({url:f.get('url'),name:f.get('name')||'directo',signal_mode:'true'});
@@ -12,7 +13,30 @@ async function startLive(form){
     pollStream();
   } catch(err){$('#liveMsg').textContent=err.message}
 }
-$('#upload').onsubmit=async e=>{e.preventDefault();try{const r=webMode?await enqueueVideo(e.target):await api('/api/vods/import',{method:'POST',body:new FormData(e.target)});$('#uploadMsg').textContent=webMode?'MP4 en cola: '+r.id:'Importado: '+r.path;refresh();pollStream()}catch(err){$('#uploadMsg').textContent=err.message}};
+$('#upload').onsubmit=async e=>{
+  e.preventDefault();
+  const form=e.target, button=$('#uploadButton'), file=form.elements.file.files[0];
+  if(!file)return;
+  button.disabled=true;
+  $('#uploadMsg').textContent='Preparando MP4…';
+  try{
+    let r;
+    if(localWebMode){
+      if(file.size>2_000_000_000)throw new Error('El MP4 supera el límite local de 2 GB.');
+      r=await enqueueLocalVideo(form,progress=>{
+        if(progress.done){$('#uploadMsg').textContent='Archivo recibido; validando el video…';return;}
+        const loaded=(progress.loaded/1048576).toFixed(1), total=(progress.total/1048576).toFixed(1);
+        $('#uploadMsg').textContent=`Subiendo MP4: ${loaded} de ${total} MB (${Math.round(progress.loaded/progress.total*100)}%)`;
+      });
+      $('#uploadMsg').textContent='MP4 guardado localmente y añadido a la cola: '+r.id;
+    }else{
+      r=webMode?await enqueueVideo(form):await api('/api/vods/import',{method:'POST',body:new FormData(form)});
+      $('#uploadMsg').textContent=webMode?'MP4 en cola: '+r.id:'Importado: '+r.path;
+    }
+    await Promise.allSettled([refresh(),pollStream()]);
+  }catch(err){$('#uploadMsg').textContent='No se pudo importar el video: '+err.message}
+  finally{button.disabled=false}
+};
 $('#youtubeLive').onsubmit=async e=>{e.preventDefault();startLive(e.target)};
 $('#twitchLive').onsubmit=async e=>{e.preventDefault();startLive(e.target)};
 for(const form of [$('#youtubeLive'),$('#twitchLive')]){
@@ -74,13 +98,18 @@ reportList.onclick=async event=>{
 };
 async function pollStream(){
   try {
-    const [s,reports]=await Promise.all([api('/api/streams/status'),api('/api/streams/reports'+(showAllReports||webMode?'?all_reports=true':''))]);
+    const params = new URLSearchParams({
+      all_reports: String(showAllReports || webMode || localWebMode),
+      local_web_only: String(localWebMode),
+    });
+    const [s,reports]=await Promise.all([api('/api/streams/status'),api('/api/streams/reports?'+params)]);
     $('#streamState').textContent=({RECORDING:'Grabando',LISTENING:'Escuchando',IN_MATCH:'Grabando partido'})[s.status]||'Sin captura';
     $('#processText').textContent=s.output?'Último archivo: '+s.output:'Esperando un partido…';
     $('#streamLog').textContent=(s.logs||[]).map(x=>'['+x.time+'] '+x.message).join('\n')||'Sin eventos todavía.';
     const img=$('#streamFrame');
     if(s.preview_ready){img.hidden=false;img.src='/api/streams/frame?ts='+Date.now()}else{img.hidden=true}
     if(webMode) renderGemini(s,reports);
+    if(localWebMode) renderGeminiLocal(s,reports);
     const labels={QUEUED:'En cola',ANALYZING:'Analizando',NEEDS_REVIEW:'Para revisión',INCOMPLETE:'Incompleto',WAITING_RETRY:'En espera',AI_FAILED:'Error de IA',LOCAL_TEST:'Prueba local'};
     const expanded = new Set([...reportList.querySelectorAll('details[open]')].map(detail=>detail.dataset.report));
     const cards = reports.filter(r=>!r.webJob).map(r=>{
@@ -114,7 +143,7 @@ async function pollStream(){
       '<div class="match-window-top"><strong>Partido en captura</strong><span class="match-state active">EN DIRECTO</span></div>'+
       '<p class="muted">Esperando el cierre del partido para generar el clip y abrir su ventana individual. '+
       'La vista previa en vivo sigue arriba.</p></article>':'';
-    reportList.hidden=webMode&&!cards.length;
+    reportList.hidden=(webMode||localWebMode)&&!cards.length;
     reportList.innerHTML='<section class="section-block"><div class="section-head">'+
       '<div><span class="step">3</span><h2>Ventanas por partido</h2></div>'+
       '<button type="button" class="secondary" data-toggle-history>'+esc(showAllReports?'Mostrar recientes':'Ver historial completo')+'</button></div>'+
