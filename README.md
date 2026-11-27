@@ -1,8 +1,8 @@
 # Tamán Keet Scouting para Windows
 
 1. Descarga `TamanKeet-Scouting-Windows.zip` desde Releases y extrae el ZIP completo en una carpeta.
-2. Elige el modo Gemini Web local descrito abajo o sigue la [guía de autorización de Drive y Gmail](docs/GEMINI_WEB_BRIDGE.md). `API_KEYS.txt` configura los proveedores de los modos anteriores.
-3. Abre `Iniciar Scouting.exe` o ejecuta `.\start-all.ps1`. El primer inicio instala las dependencias.
+2. Abre `Iniciar Scouting.exe`. El primer inicio instala las dependencias de Python y de la interfaz web.
+3. Usa la pestaña **Captura** para empezar. También puedes iniciar la app con `.\start-all.ps1`.
 
 El equipo necesita Python 3.11 o posterior, Node.js 22 o posterior con npm y FFmpeg. La instalación inicial necesita acceso a internet y también instala Streamlink. Si aparece un error de inicio, consulta `%LOCALAPPDATA%\TamanKeetScouting\logs`.
 
@@ -12,17 +12,19 @@ Captura AI usa `127.0.0.1:8000` y Scouting usa `127.0.0.1:5173`. Los recortes nu
 
 ## Gemini Web con archivos locales
 
-En el archivo `.env` local configura `ANALYSIS_MODE=GEMINI_WEB_LOCAL` y `ALLOW_PAID_API_FALLBACK=false`. El lanzador abre [Scouting → Captura](http://127.0.0.1:5173/?vista=captura).
+Las instalaciones nuevas usan `GEMINI_WEB_LOCAL` con `ALLOW_PAID_API_FALLBACK=false` por defecto. El lanzador abre [Scouting → Captura](http://127.0.0.1:5173/?vista=captura).
 
 1. Graba un directo o añade un MP4 en **Captura**. Los recortes aparecen numerados y se pueden reproducir desde la pestaña.
 2. Copia el prompt del video seleccionado y adjunta ese mismo MP4 en Gemini Web. El análisis visual se hace en la sesión de Gemini del navegador.
-3. Guarda los cuatro JSON de equipo en `C:\Scouting` o usa **Pegar JSON de Gemini**. La app reúne y valida los archivos, y muestra el resultado en **Partidos** con el juego **FTC BIOBUZZ**. Puedes cambiar la bandeja con `GEMINI_MANUAL_INBOX`.
+3. Crea la carpeta `C:\Scouting` si todavía no existe y guarda ahí los cuatro JSON de equipo o usa **Pegar JSON de Gemini**. La app reúne y valida los archivos, y muestra el resultado en **Partidos** con el juego **FTC BIOBUZZ**. Puedes cambiar la bandeja con `GEMINI_MANUAL_INBOX`.
 
 La bandeja funciona mientras Captura AI esté en ejecución. Los archivos con errores se guardan en **Por revisar** con una explicación. Este modo funciona sin Drive, Gmail ni claves de inteligencia artificial.
 
 Para ingresar credenciales de Twitch, abre **Captura → Configurar Twitch** y pega el `Client ID` y `Client Secret`. El servidor local los verifica con Twitch y guarda únicamente esos dos campos en `API_KEYS.txt`.
 
 ## Gemini Web con Drive y Gmail
+
+Para usar este modo, configura `ANALYSIS_MODE=GEMINI_WEB_DRIVE` en tu `.env` y sigue la [guía de autorización](docs/GEMINI_WEB_BRIDGE.md).
 
 Captura AI sube los partidos automáticamente a Drive y avisa por Gmail. El análisis visual se realiza al adjuntar el MP4 en Gemini Web. Captura AI recibe el JSON y lo valida para revisión de scouting.
 

@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/scout.db"
     host: str = "127.0.0.1"
     port: int = 8000
-    analysis_mode: str = "GEMINI_WEB_DRIVE"
+    analysis_mode: str = "GEMINI_WEB_LOCAL"
     google_drive_folder_id: str | None = None
     google_oauth_client_file: str | None = None
     google_oauth_token_file: str | None = None

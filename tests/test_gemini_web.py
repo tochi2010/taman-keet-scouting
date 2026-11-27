@@ -75,7 +75,7 @@ def test_mode_blocks_ai_and_hybrid_even_with_keys_and_fallback(workspace, monkey
     monkeypatch.setattr(settings, "gemini_api_key", "test")
     monkeypatch.setattr(settings, "nvidia_api_key", "test")
     monkeypatch.setattr(settings, "allow_paid_api_fallback", True)
-    assert Settings(_env_file=None).gemini_web
+    assert Settings(_env_file=None).gemini_web_local
     calls = [
         (gemini.analyze_image, (b"image",)),
         (gemini.analyze_pit_evidence, (101, "test")),
