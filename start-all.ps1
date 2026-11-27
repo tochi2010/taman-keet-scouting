@@ -55,7 +55,7 @@ try {
       -RedirectStandardError (Join-Path $logDir "$($service.Name).error.log")
   }
   foreach ($service in $services) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(45)
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
     while (-not (Test-Ready $service)) {
       if (($service.Process -and $service.Process.HasExited) -or [DateTime]::UtcNow -ge $deadline) {
         throw "No arrancó $($service.Name) en el puerto $($service.Port). Revisa los registros en $logDir."
