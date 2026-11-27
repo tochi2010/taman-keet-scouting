@@ -63,6 +63,63 @@ function isPending(clip: Clip) {
   return clip.state === 'READY' && !clip.sent && clip.received === 0
 }
 
+function TwitchSetup() {
+  const [status, setStatus] = useState('')
+  const [saving, setSaving] = useState(false)
+  const action = { 'X-Scouting-Action': 'twitch-credentials' }
+
+  async function loadStatus() {
+    try {
+      const response = await request('/api/settings/twitch', { headers: action })
+      const { configured } = await response.json()
+      setStatus(configured ? 'Hay credenciales de Twitch guardadas.' : 'Twitch todavía no está configurado.')
+    } catch {
+      setStatus('No se pudo revisar la configuración local de Twitch.')
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    setSaving(true)
+    setStatus('Verificando con Twitch…')
+    try {
+      await request('/api/settings/twitch', {
+        method: 'POST',
+        headers: { ...action, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clientId: fields.get('clientId'), clientSecret: fields.get('clientSecret') }),
+      })
+      form.reset()
+      setStatus('Twitch verificó las credenciales. Se guardaron en API_KEYS.txt.')
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'No se pudo configurar Twitch.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <details className="mt-3 text-sm" onToggle={event => { if (event.currentTarget.open) void loadStatus() }}>
+      <summary className="cursor-pointer font-semibold">Configurar Twitch</summary>
+      <form className="mt-3 grid gap-3 sm:grid-cols-2" onSubmit={save}>
+        <label className="grid gap-1">Client ID
+          <input name="clientId" required maxLength={128} autoComplete="off" spellCheck={false}
+            className="min-h-11 rounded-xl border border-n33 bg-n12 px-3" />
+        </label>
+        <label className="grid gap-1">Client Secret
+          <input type="password" name="clientSecret" required maxLength={128} autoComplete="new-password"
+            className="min-h-11 rounded-xl border border-n33 bg-n12 px-3" />
+        </label>
+        <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
+          <button className={secondary} disabled={saving}>Verificar y guardar</button>
+          <p role="status" aria-live="polite" className="text-n75">{status}</p>
+        </div>
+      </form>
+    </details>
+  )
+}
+
 export function CaptureWorkspace({ openMatches }: { openMatches: () => void }) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [connectionError, setConnectionError] = useState('')
@@ -246,6 +303,7 @@ export function CaptureWorkspace({ openMatches }: { openMatches: () => void }) {
             <UploadSimpleIcon size={16} /> Añadir MP4
           </button>
         </form>
+        <TwitchSetup />
         {workspace?.captureMessage && <p className="mt-3 break-words text-xs text-n75">{workspace.captureMessage}</p>}
         <input ref={clipInput} className="hidden" type="file" accept=".mp4,video/mp4" onChange={event => {
           const file = event.target.files?.[0]

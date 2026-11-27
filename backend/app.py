@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from backend.config import ROOT, settings
+from backend.twitch_setup import router as twitch_setup_router
 from backend.web_bridge import router as web_router
 from backend.web_bridge_local import import_inbox_result
 from backend.web_bridge_local import router as web_local_router
@@ -28,6 +29,7 @@ app = FastAPI(title="Taman Keet AI Scout", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 app.include_router(web_router)
 app.include_router(web_local_router)
+app.include_router(twitch_setup_router)
 app.mount("/static", StaticFiles(directory=str(ROOT / "frontend")), name="static")
 
 def now(): return datetime.now(timezone.utc).isoformat()

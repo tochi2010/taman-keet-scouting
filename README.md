@@ -20,6 +20,8 @@ En el archivo `.env` local configura `ANALYSIS_MODE=GEMINI_WEB_LOCAL` y `ALLOW_P
 
 La bandeja funciona mientras Captura AI esté en ejecución. Los archivos con errores se guardan en **Por revisar** con una explicación. Este modo funciona sin Drive, Gmail ni claves de inteligencia artificial.
 
+Para ingresar credenciales de Twitch, abre **Captura → Configurar Twitch** y pega el `Client ID` y `Client Secret`. El servidor local los verifica con Twitch y guarda únicamente esos dos campos en `API_KEYS.txt`.
+
 ## Gemini Web con Drive y Gmail
 
 Captura AI sube los partidos automáticamente a Drive y avisa por Gmail. El análisis visual se realiza al adjuntar el MP4 en Gemini Web. Captura AI recibe el JSON y lo valida para revisión de scouting.
