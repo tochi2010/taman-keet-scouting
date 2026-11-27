@@ -6,8 +6,7 @@ TWITCH_CLIENT_ID=
 TWITCH_CLIENT_SECRET=
 ROBOFLOW_API_KEY=
 
-# Flujos de Gemini Web. Usa el asistente configure-google.ps1.
-ANALYSIS_MODE=GEMINI_WEB_DRIVE
+# Gemini Web local es el modo predeterminado. Para Drive y Gmail, usa configure-google.ps1.
 GOOGLE_DRIVE_PATH=
 GOOGLE_DRIVE_FOLDER_ID=
 GOOGLE_OAUTH_CLIENT_FILE=

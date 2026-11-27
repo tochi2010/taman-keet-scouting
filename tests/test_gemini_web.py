@@ -3,7 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import app
-from backend.config import Settings, settings
+from backend.config import ROOT, Settings, settings
 from capture import local_vision, signal_scout
 from integrations import gemini, nvidia, web_queue
 from integrations.drive_bridge import SCORE_FIELDS, read_json, result_schema, validate_result
@@ -76,6 +76,7 @@ def test_mode_blocks_ai_and_hybrid_even_with_keys_and_fallback(workspace, monkey
     monkeypatch.setattr(settings, "nvidia_api_key", "test")
     monkeypatch.setattr(settings, "allow_paid_api_fallback", True)
     assert Settings(_env_file=None).gemini_web_local
+    assert Settings(_env_file=ROOT / "API_KEYS.example.txt").gemini_web_local
     calls = [
         (gemini.analyze_image, (b"image",)),
         (gemini.analyze_pit_evidence, (101, "test")),
