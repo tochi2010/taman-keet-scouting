@@ -18,6 +18,7 @@ import {
 import { validateMatchEntry, type MatchEntry } from '../lib/db'
 import { compressMatch } from '../lib/qr'
 import { QrCode } from './QrCode'
+import { ScoutingSchedule } from './ScoutingSchedule'
 import { importAiMatches, importCaptureReports, scanGeminiInbox, submitGeminiFile, type GeminiFileStatus } from '../lib/aiBridge'
 
 const QrScanner = lazy(() => import('./QrScanner').then((m) => ({ default: m.QrScanner })))
@@ -232,6 +233,8 @@ export function MatchList({ openCapture }: { openCapture: () => void }) {
         <h1 className="text-[32px] font-extrabold [font-stretch:75%]">Partidos</h1>
         <span className="text-sm text-n75">{matches.length} registros en este dispositivo</span>
       </div>
+
+      <ScoutingSchedule />
 
       <div className="flex flex-wrap gap-2">
         {config.mode === 'FTC' && (

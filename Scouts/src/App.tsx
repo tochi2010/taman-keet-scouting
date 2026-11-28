@@ -45,9 +45,12 @@ export default function App() {
   const initPit = usePitStore((s) => s.init)
   const { theme, accFRC, accFTC } = useDisplayPrefsStore()
   const team = useTeam()
-  const [tab, setTab] = useState<Tab>(() => (
-    new URLSearchParams(window.location.search).get('vista') === 'captura' ? 'capture' : 'scout'
-  ))
+  const [tab, setTab] = useState<Tab>(() => {
+    const view = new URLSearchParams(window.location.search).get('vista')
+    if (view === 'captura') return 'capture'
+    if (view === 'partidos') return 'matches'
+    return 'scout'
+  })
   const { needRefresh: [needRefresh], updateServiceWorker } = useRegisterSW()
 
   useEffect(() => {
