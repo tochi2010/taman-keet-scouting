@@ -20,6 +20,8 @@ class CaptureService:
         self.preview = None
         self.signal_mode = False
         self.detector = None
+        self.stop_requested = threading.Event()
+        self.reconnecting = False
 
     def log(self, message: str):
         self.logs.append({"time": datetime.now().isoformat(timespec="seconds"), "message": message})
@@ -44,39 +46,35 @@ class CaptureService:
         output = ROOT / settings.recordings_dir / f"{name}_{datetime.now():%Y%m%d_%H%M%S}.ts"
         self.signal_mode = signal_mode
         self.preview = None
-        self.process = subprocess.Popen(
-            ["streamlink", "--retry-streams", "5", "--retry-max", "3",
-             "--stream-segment-attempts", "5", "--stdout", url, "best"], stdout=subprocess.PIPE,
-        )
         scratch = TemporaryDirectory(prefix="scout-live-") if signal_mode else None
-        try:
-            command = segment_command("pipe:0") if signal_mode else ["ffmpeg", "-i", "pipe:0", "-c", "copy", str(output)]
-            self.ffmpeg = subprocess.Popen(command, stdin=self.process.stdout, cwd=scratch.name if scratch else None)
-        except OSError:
-            self.process.terminate()
-            if scratch:
-                scratch.cleanup()
-            raise
-        finally:
-            self.process.stdout.close()
+        self.stop_requested.clear()
+        self.process, self.ffmpeg = self._start_pipeline(url, Path(scratch.name) if scratch else None, output)
         self.url, self.output = url, None if signal_mode else output
         self.started_at = datetime.now()
         self.log(f"Captura iniciada: {url}")
         if signal_mode:
             def work():
                 try:
-                    monitor(self.ffmpeg, Path(scratch.name), detector, url, self.log,
-                            on_clip=lambda clip: setattr(self, "output", clip),
-                            on_preview=lambda frame: setattr(self, "preview", frame), event=event,
-                            source_name=source_name)
+                    while not self.stop_requested.is_set():
+                        self.reconnecting = False
+                        monitor(self.ffmpeg, Path(scratch.name), detector, url, self.log,
+                                on_clip=lambda clip: setattr(self, "output", clip),
+                                on_preview=lambda frame: setattr(self, "preview", frame), event=event,
+                                source_name=source_name)
+                        if self.stop_requested.is_set():
+                            break
+                        self.reconnecting = True
+                        self.log("La señal se interrumpió. Conservando el partido y reconectando…")
+                        self._terminate_pipeline()
+                        if self.stop_requested.wait(3):
+                            break
+                        self.process, self.ffmpeg = self._start_pipeline(url, Path(scratch.name), None)
+                        self.log("Conexión del directo restablecida; continúa la captura.")
                 except Exception as exc:
                     self.log(f"Detector detenido: {exc}")
-                    if self.process.poll() is None:
-                        self.process.terminate()
-                    if self.ffmpeg.poll() is None:
-                        self.ffmpeg.terminate()
-                        self.ffmpeg.wait()
                 finally:
+                    self.reconnecting = False
+                    self._terminate_pipeline()
                     self.preview = None
                     scratch.cleanup()
             self.log("Escuchando trompeta y buscando resultados en este equipo.")
@@ -88,8 +86,8 @@ class CaptureService:
                 "status": "LISTENING" if signal_mode else "RECORDING"}
 
     def stop(self) -> dict:
-        if self.process and self.process.poll() is None: self.process.terminate()
-        if not self.signal_mode and self.ffmpeg and self.ffmpeg.poll() is None: self.ffmpeg.terminate()
+        self.stop_requested.set()
+        self._terminate_pipeline()
         self.log("Captura detenida por el usuario")
         return {"status": "STOPPED", "url": self.url, "output": self.display_path(self.output)}
 
@@ -97,8 +95,42 @@ class CaptureService:
         active = bool(self.ffmpeg and self.ffmpeg.poll() is None)
         size = self.output.stat().st_size if self.output and self.output.exists() else 0
         status = ("LISTENING" if self.signal_mode else "RECORDING") if active else "IDLE"
+        if self.signal_mode and self.reconnecting:
+            status = "RECONNECTING"
         if active and self.detector and self.detector.playing_since is not None:
             status = "IN_MATCH"
         return {"active": active, "status": status, "url": self.url, "output": self.display_path(self.output), "bytes": size, "started_at": self.started_at.isoformat() if self.started_at else None, "logs": list(self.logs), "preview_ready": bool(self.preview or size)}
+
+    def _start_pipeline(self, url: str, scratch: Path | None, output: Path | None):
+        stream = subprocess.Popen(
+            ["streamlink", "--retry-streams", "30", "--retry-max", "10",
+             "--stream-segment-attempts", "10", "--stream-segment-threads", "3",
+             "--stream-segment-timeout", "20", "--stream-timeout", "120",
+             "--hls-playlist-reload-attempts", "10", "--hls-live-edge", "5",
+             "--stdout", url, "best"], stdout=subprocess.PIPE,
+        )
+        try:
+            command = segment_command("pipe:0") if scratch else ["ffmpeg", "-nostdin", "-i", "pipe:0", "-c", "copy", str(output)]
+            ffmpeg = subprocess.Popen(command, stdin=stream.stdout, cwd=str(scratch) if scratch else None)
+        except OSError:
+            stream.terminate()
+            stream.wait(timeout=5)
+            raise
+        finally:
+            stream.stdout.close()
+        return stream, ffmpeg
+
+    def _terminate_pipeline(self):
+        for process in (self.process, self.ffmpeg):
+            if process and process.poll() is None:
+                process.terminate()
+        for process in (self.process, self.ffmpeg):
+            if process and process.poll() is None:
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+        self.process = None
+        self.ffmpeg = None
 
 capture_service = CaptureService()

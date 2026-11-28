@@ -138,7 +138,8 @@ class SignalScout:
 
 def segment_command(source):
     return [
-        "ffmpeg", "-nostdin", "-v", "error", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0",
+        "ffmpeg", "-nostdin", "-v", "error", "-fflags", "+discardcorrupt+genpts", "-err_detect", "ignore_err",
+        "-i", str(source), "-map", "0:v:0?", "-map", "0:a:0?",
         "-vf", "scale=854:-2,fps=15", "-c:v", "libx264", "-preset", "veryfast",
         "-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-b:v", "440k",
         "-maxrate", "520k", "-bufsize", "800k", "-c:a", "aac", "-b:a", "48k",
