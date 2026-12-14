@@ -23,12 +23,20 @@ STATUS = PROFILE.parent / "gemini-bridge-status.json"
 STOP = PROFILE.parent / "gemini-bridge-stop"
 
 
+stage_key = None
+stage_since = None
+
+
 def report_status(state, message, match_id=None):
+    global stage_key, stage_since
+    now = time.time()
+    if stage_key != (state, match_id):
+        stage_key, stage_since = (state, match_id), now
     LOG.info("%s: %s", state, message)
     if MANAGED:
         tmp = STATUS.with_suffix(".tmp")
         try:
-            tmp.write_text(json.dumps({"state": state, "message": message, "matchId": match_id}, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps({"state": state, "message": message, "matchId": match_id, "stageStartedAt": stage_since, "updatedAt": now}, ensure_ascii=False), encoding="utf-8")
             for attempt in range(5):
                 try:
                     tmp.replace(STATUS)
@@ -139,6 +147,8 @@ def analyze(page, job):
                     last, stable_since = text, time.monotonic()
                 elif time.monotonic() - stable_since >= 5:
                     return result
+        if int(time.monotonic()) % 5 == 0:
+            report_status("ANALYZING", "Gemini está procesando; no expone el segundo interno del video.", job["id"])
         page.wait_for_timeout(1000)
     raise TimeoutError("Gemini no entregó un JSON completo dentro del plazo")
 
@@ -165,7 +175,7 @@ def run():
     )
     report_status("STARTING", "Verificando los servidores locales.")
     if not local_services_ready():
-        raise RuntimeError("No están activos los puertos 5173 y 8000. Abre Iniciar Scouting v6.exe, no el ejecutable interno del puente.")
+        raise RuntimeError("No están activos los puertos 5173 y 8000. Abre Iniciar-Scouting-v7.exe, no el ejecutable interno del puente.")
     report_status("STARTING", "Iniciando Chrome y el panel local.")
     with sync_playwright() as p, httpx.Client(timeout=30, headers=HEADERS, trust_env=False) as client:
         # Separate profile; no cookies or passwords copied from personal Chrome.
