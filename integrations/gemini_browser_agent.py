@@ -13,6 +13,27 @@ BASE = "http://127.0.0.1:8000/api/gemini-web-local"
 PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TamanKeetScouting" / "gemini-profile"
 HEADERS = {"X-Scouting-Agent": "hermes-local-bridge"}
 LOG = logging.getLogger(__name__)
+MANAGED = os.environ.get("TAMAN_KEET_MANAGED_BRIDGE") == "1"
+STATUS = PROFILE.parent / "gemini-bridge-status.json"
+STOP = PROFILE.parent / "gemini-bridge-stop"
+
+
+def report_status(state, message, match_id=None):
+    LOG.info("%s: %s", state, message)
+    if MANAGED:
+        tmp = STATUS.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"state": state, "message": message, "matchId": match_id}, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(STATUS)
+
+
+def stopping():
+    return MANAGED and STOP.exists()
+
+
+def pause(seconds):
+    deadline = time.monotonic() + seconds
+    while not stopping() and time.monotonic() < deadline:
+        time.sleep(0.25)
 
 
 def extract_result(text, match_id, token=None):
@@ -38,8 +59,17 @@ def composer(page):
 
 def pause_for_login(page):
     page.goto(URL, wait_until="domcontentloaded")
-    LOG.info("Inicia sesión directamente en Google en la ventana de Chrome si hace falta.")
-    composer(page).wait_for(state="visible", timeout=300000)
+    report_status("LOGIN", "Inicia sesión en Google en la ventana de Chrome si es necesario.")
+    deadline = time.monotonic() + 300
+    while not stopping() and time.monotonic() < deadline:
+        if composer(page).is_visible():
+            import re
+            sign_in = page.get_by_role("link", name=re.compile(r"sign in|iniciar sesión", re.I))
+            if not sign_in.count() or not sign_in.first.is_visible():
+                return
+        page.wait_for_timeout(1000)
+    if not stopping():
+        raise TimeoutError("No se encontró el editor de Gemini; revisa el inicio de sesión.")
 
 
 def attach(page, video):
@@ -69,11 +99,13 @@ def analyze(page, job):
     if not token_match:
         raise ValueError("No se encontró el token del prompt")
     token = token_match.group(1)
+    report_status("UPLOADING", "Adjuntando MP4 a Gemini", job["id"])
     attach(page, video)
     box = composer(page)
     box.fill(job["prompt"] + "\nPara este envío devuelve un solo objeto JSON completo de los cuatro robots como texto, sin adjuntos ni Markdown.")
     send = page.get_by_role("button", name=re.compile(r"^(send( message)?|enviar( mensaje)?)$", re.I))
     send.first.click(timeout=120000)
+    report_status("ANALYZING", "Esperando el análisis de Gemini", job["id"])
     deadline = time.monotonic() + 480
     responses = page.locator("model-response, message-content")
     last = None
@@ -101,35 +133,59 @@ def run():
         try:
             page = context.pages[0] if context.pages else context.new_page()
             pause_for_login(page)
-            while True:
+            while not stopping():
                 try:
                     response = client.get(BASE + "/agent/next")
                     response.raise_for_status()
                     job = response.json().get("job")
                 except httpx.HTTPError:
-                    time.sleep(10)
+                    report_status("OFFLINE", "Captura AI no responde; abre la plataforma local.")
+                    pause(10)
                     continue
                 if not job:
-                    time.sleep(5)
+                    report_status("IDLE", "Sin partidos listos. Añade un MP4 o inicia la captura.")
+                    pause(5)
                     continue
                 try:
                     result = analyze(page, job)
                     response = client.post(BASE + "/agent/" + job["id"] + "/complete",
                                            json={"claimId": job["claimId"], "result": result})
                     response.raise_for_status()
-                    LOG.info("Resultado recibido por el validador local: %s", job["id"])
+                    report_status("VALIDATING", "JSON recibido; esperando validación local.", job["id"])
+                    for _ in range(30):
+                        try:
+                            workspace = client.get(BASE + "/workspace")
+                            workspace.raise_for_status()
+                            clip = next((item for item in workspace.json().get("clips", []) if item["id"] == job["id"]), None)
+                            if clip and clip["state"] == "VALIDATED":
+                                report_status("IDLE", "JSON validado. Puedes revisarlo y enviarlo a Partidos.", job["id"])
+                                break
+                            if clip and clip["state"] == "INVALID":
+                                raise ValueError("JSON rechazado por el validador.")
+                        except httpx.HTTPError:
+                            pass
+                        time.sleep(1)
+                    else:
+                        report_status("IDLE", "JSON recibido; consulta la validación en Captura.", job["id"])
                 except Exception as exc:
                     # Do not retry blocked logins, CAPTCHAs, or ambiguous submissions automatically.
+                    report_status("ERROR", "El análisis se detuvo. Revisa Gemini o usa el modo manual.", job["id"])
                     LOG.error("Trabajo detenido: %s (%s)", job["id"], type(exc).__name__)
                     try:
                         client.post(BASE + "/agent/" + job["id"] + "/fail",
                                     json={"claimId": job["claimId"], "error": "Puente experimental detenido; revisa Gemini y usa el modo manual."}).raise_for_status()
                     except httpx.HTTPError:
                         LOG.warning("La cola recuperará el trabajo al vencer el lease.")
-                    break
+                    raise RuntimeError("Trabajo detenido; revisa el panel local.") from exc
         finally:
             context.close()
 
 
 if __name__ == "__main__":
-    run()
+    try:
+        run()
+    except Exception:
+        report_status("ERROR", "No se pudo completar el puente. Revisa Chrome, Gemini y la conexión local.")
+        raise
+    else:
+        report_status("STOPPED", "Puente detenido.")
