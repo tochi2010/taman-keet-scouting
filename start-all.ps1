@@ -67,7 +67,20 @@ try {
   $manualWeb = $health.mode.Trim() -ieq "GEMINI_WEB_LOCAL"
   if (-not $NoBrowser) {
     if ($manualWeb) {
-      Start-Process "http://127.0.0.1:5173/?vista=captura"
+      $bridge = Join-Path $root "TamanKeet-Gemini-Bridge.exe"
+      if (Test-Path -LiteralPath $bridge) {
+        try {
+          # A single managed process opens both tabs and its diagnostic console.
+          $result = Invoke-RestMethod "http://127.0.0.1:8000/api/gemini-desktop/start" -Method Post -Headers @{"X-Scouting-Action"="gemini-desktop"} -TimeoutSec 15
+          if (-not $result.running) { throw "El puente no se inició." }
+          Write-Host "Gemini y Scouting se abrirán en el mismo Chrome."
+        } catch {
+          Write-Warning "No se pudo iniciar el puente. Puedes iniciarlo desde Captura."
+          Start-Process "http://127.0.0.1:5173/?vista=captura"
+        }
+      } else {
+        Start-Process "http://127.0.0.1:5173/?vista=captura"
+      }
     } else {
       foreach ($service in $services) { Start-Process $service.Url }
     }

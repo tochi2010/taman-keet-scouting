@@ -206,7 +206,12 @@ def manual_workspace():
                 _, missing = assemble_team_parts(parts)
             except ValueError as exc:
                 error = str(exc)
+        try:
+            duration = web_queue_local.clip_duration(report)
+        except (KeyError, TypeError, ValueError):
+            duration = None
         clips.append({
+            "durationSeconds": duration,
             "id": clip.stem, "number": numbers[clip.stem], "state": state, "sent": clip.stem in sent,
             "promptReady": bool(job.get("token")), "received": 4 if state == "VALIDATED" else min(4, len(parts)),
             "missing": missing, "error": error, "published": bool(report.get("scouting_published")),
@@ -218,6 +223,8 @@ def manual_workspace():
     return {
         "enabled": True, "capture": capture["status"], "active": capture["active"],
         "captureMessage": capture["logs"][-1]["message"] if capture["logs"] else None,
+        "captureInfo": {key: capture.get(key) for key in ("elapsed_seconds", "detector_second", "match_elapsed_seconds", "started_at", "url", "bytes", "output", "preview_ready")},
+        "captureLogs": capture["logs"][-15:],
         "inbox": str(inbox) if inbox else None, "clips": sorted(clips, key=lambda item: item["number"]),
     }
 
