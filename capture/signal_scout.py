@@ -810,6 +810,7 @@ def monitor(process, directory, detector, source, log=print, send_ai=True, on_cl
     output = ROOT / settings.recordings_dir
     playlist = directory / "segments.csv"
     playlist_offset = 0
+    detector.last_inspected_second = None
     segments = []
     preview = None
     reports = []
@@ -837,6 +838,7 @@ def monitor(process, directory, detector, source, log=print, send_ai=True, on_cl
                     was_idle = detector.playing_since is None
                     try:
                         interval = detector.inspect(directory / name, start, end)
+                        detector.last_inspected_second = end
                     except (OSError, subprocess.SubprocessError, cv2.error) as exc:
                         detector.tail = np.empty(0, np.float32)
                         log(f"No se pudo leer el segmento {name}: {exc}")
