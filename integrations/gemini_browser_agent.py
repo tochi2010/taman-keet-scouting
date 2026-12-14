@@ -5,6 +5,8 @@ import time
 import logging
 import webbrowser
 import traceback
+import sys
+import tempfile
 from pathlib import Path
 
 import httpx
@@ -61,24 +63,28 @@ def extract_result(text, match_id, token=None):
             continue
         if (isinstance(result, dict) and result.get("matchId") == match_id
                 and (token is None or result.get("replyToken") == token)
-                and len(result.get("robots") or []) == 4):
+                and isinstance(result.get("robots"), list)
+                and len(result["robots"]) == 4):
             return result
     return None
 
 
 def composer(page):
-    return page.locator("rich-textarea [contenteditable=true], [contenteditable=true][role=textbox]").first
+    return page.locator("rich-textarea [contenteditable=true]:visible, [contenteditable=true][role=textbox]:visible, [contenteditable=true].ql-editor:visible").first
 
 
 def pause_for_login(page):
-    page.goto(URL, wait_until="domcontentloaded")
     report_status("LOGIN", "Inicia sesión en Google en la ventana de Chrome si es necesario.")
+    try:
+        page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+    except Exception:
+        LOG.exception("No se pudo cargar Gemini; puedes recargar la pestaña manualmente.")
     deadline = time.monotonic() + 300
     while not stopping() and time.monotonic() < deadline:
         if composer(page).is_visible():
             import re
-            sign_in = page.get_by_role("link", name=re.compile(r"sign in|iniciar sesión", re.I))
-            if not sign_in.count() or not sign_in.first.is_visible():
+            sign_in = page.get_by_role("link", name=re.compile(r"sign in|iniciar sesión|acceder", re.I)).or_(page.get_by_role("button", name=re.compile(r"sign in|iniciar sesión|acceder", re.I)))
+            if page.url.startswith("https://gemini.google.com/") and not any(item.is_visible() for item in sign_in.all()):
                 return
         page.wait_for_timeout(1000)
     if not stopping():
@@ -120,7 +126,7 @@ def analyze(page, job):
     send.first.click(timeout=120000)
     report_status("ANALYZING", "Esperando el análisis de Gemini", job["id"])
     deadline = time.monotonic() + 480
-    responses = page.locator("model-response, message-content")
+    responses = page.locator("model-response")
     last = None
     stable_since = None
     while time.monotonic() < deadline:
@@ -144,7 +150,8 @@ def run():
         format="%(asctime)s %(levelname)s %(message)s",
         handlers=[logging.StreamHandler(), logging.FileHandler(PROFILE.parent / "gemini-bridge.log", encoding="utf-8")],
     )
-    with sync_playwright() as p, httpx.Client(timeout=30, headers=HEADERS) as client:
+    report_status("STARTING", "Iniciando Chrome y el panel local.")
+    with sync_playwright() as p, httpx.Client(timeout=30, headers=HEADERS, trust_env=False) as client:
         # Separate profile; no cookies or passwords copied from personal Chrome.
         context = p.chromium.launch_persistent_context(str(PROFILE), channel="chrome", headless=False)
         try:
@@ -162,6 +169,8 @@ def run():
                 if not dashboard.is_closed():
                     dashboard.bring_to_front()
             while not stopping():
+                if page.is_closed():
+                    raise RuntimeError("La pestaña de Gemini fue cerrada; reinicia el puente.")
                 try:
                     response = client.get(BASE + "/agent/next")
                     response.raise_for_status()
@@ -198,7 +207,7 @@ def run():
                 except Exception as exc:
                     # Do not retry blocked logins, CAPTCHAs, or ambiguous submissions automatically.
                     report_status("ERROR", "El análisis se detuvo. Revisa Gemini o usa el modo manual.", job["id"])
-                    LOG.error("Trabajo detenido: %s (%s)", job["id"], type(exc).__name__)
+                    LOG.exception("Trabajo detenido: %s (%s)", job["id"], type(exc).__name__)
                     try:
                         client.post(BASE + "/agent/" + job["id"] + "/fail",
                                     json={"claimId": job["claimId"], "error": "Puente experimental detenido; revisa Gemini y usa el modo manual."}).raise_for_status()
@@ -211,7 +220,10 @@ def run():
             report_status("ERROR", "Puente en pausa por error. Consulta el CMD y gemini-bridge.log; usa Detener antes de reiniciar.")
             try:
                 while not stopping() and any(not tab.is_closed() for tab in context.pages):
-                    time.sleep(0.5)
+                    live = next((tab for tab in context.pages if not tab.is_closed()), None)
+                    if live is None:
+                        break
+                    live.wait_for_timeout(500)
             except Exception:
                 LOG.exception("Chrome ya no está disponible.")
             raise
@@ -222,7 +234,45 @@ def run():
                 LOG.warning("Chrome ya estaba cerrado.")
 
 
+def self_test():
+    """Exercise packaged Playwright, Chrome, two tabs, upload and JSON.
+    No Google login, network requests, real videos or user profile are involved.
+    """
+    with tempfile.TemporaryDirectory(prefix="scout-smoke-") as temp:
+        root = Path(temp)
+        sample = root / "test.mp4"
+        sample.write_bytes(b"local smoke-test attachment")
+        with sync_playwright() as p:
+            context = p.chromium.launch_persistent_context(
+                str(root / "profile"), channel="chrome", headless=True)
+            try:
+                dashboard = context.pages[0] if context.pages else context.new_page()
+                dashboard.set_content("<h1>Scouting test</h1>")
+                page = context.new_page()
+                page.set_content("""<rich-textarea><div contenteditable="true" role="textbox"></div></rich-textarea>
+                    <input type="file" accept="video/mp4" onchange="document.querySelector('#filename').textContent=this.files[0].name">
+                    <span id="filename"></span><model-response></model-response>""")
+                assert dashboard.locator("h1").inner_text() == "Scouting test"
+                assert len(context.pages) == 2
+                attach(page, sample)
+                assert page.locator("#filename").inner_text() == sample.name
+                composer(page).fill("Prueba local")
+                assert composer(page).inner_text() == "Prueba local"
+                expected = {"matchId": "test", "replyToken": "token", "robots": [{}, {}, {}, {}]}
+                page.locator("model-response").evaluate("(node, data) => node.textContent = data", json.dumps(expected))
+                raw = page.locator("model-response").inner_text()
+                assert extract_result(raw, "test", "token") == expected
+                assert extract_result(raw, "test", "wrong") is None
+                assert extract_result('{"matchId":"test","replyToken":"token","robots":"abcd"}', "test", "token") is None
+            finally:
+                context.close()
+    print("SMOKE TEST OK: Chrome, two tabs, upload, composer and JSON", flush=True)
+
+
 if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        self_test()
+        raise SystemExit(0)
     try:
         run()
     except Exception:
