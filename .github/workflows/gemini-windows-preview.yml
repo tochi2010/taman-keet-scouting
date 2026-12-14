@@ -7,6 +7,9 @@ on:
       - 'integrations/gemini_browser_agent.py'
       - 'integrations/windows_launcher.py'
       - 'install.ps1'
+      - 'capture/service.py'
+      - 'capture/signal_scout.py'
+      - 'backend/web_bridge_local.py'
       - 'backend/gemini_desktop.py'
       - 'start-all.ps1'
       - 'Scouts/src/components/CaptureWorkspace.tsx'
@@ -62,13 +65,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -c "import zipfile; z=zipfile.ZipFile('scouting-bundle.zip','a',zipfile.ZIP_DEFLATED); z.write('dist/TamanKeet-Gemini-Bridge.exe','TamanKeet-Gemini-Bridge.exe'); z.close()"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m PyInstaller --noconfirm --clean --onefile --console --add-data "scouting-bundle.zip;." --name "Iniciar-Scouting-v6" integrations/windows_launcher.py
+          python -m PyInstaller --noconfirm --clean --onefile --console --add-data "scouting-bundle.zip;." --name "Iniciar-Scouting-v7" integrations/windows_launcher.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test full executable and both localhost services
         shell: pwsh
         timeout-minutes: 10
         run: |
-          $exe = (Resolve-Path dist/Iniciar-Scouting-v6.exe).Path
+          $exe = (Resolve-Path dist/Iniciar-Scouting-v7.exe).Path
           $proc = Start-Process -FilePath $exe -ArgumentList '--no-browser' -PassThru -NoNewWindow
           if (-not $proc.WaitForExit(540000)) { throw "Full launcher did not finish in time" }
           if ($proc.ExitCode -ne 0) { throw "Full launcher failed: $($proc.ExitCode)" }
@@ -78,17 +81,20 @@ jobs:
           if ($page.StatusCode -ne 200) { throw "Scouting localhost did not respond" }
           $proxy = Invoke-RestMethod "http://127.0.0.1:5173/ai-api/api/health" -TimeoutSec 10
           if (-not $proxy.ok -or $proxy.service -ne "taman-keet-ai-scout") { throw "Frontend-to-backend proxy failed" }
-          Write-Host "PASS: full EXE, localhost 5173, backend 8000 and proxy."
+          $workspace = Invoke-RestMethod "http://127.0.0.1:5173/ai-api/api/gemini-web-local/workspace" -TimeoutSec 10
+          if (-not $workspace.enabled -or -not $workspace.captureInfo -or $null -eq $workspace.captureLogs) { throw "Capture monitoring endpoint failed" }
+          if (-not ($workspace.captureInfo.PSObject.Properties.Name -contains 'detector_second')) { throw "Missing detector telemetry" }
+          Write-Host "PASS: full EXE, localhost 5173, backend 8000, proxy and capture monitor."
       - name: Write SHA256 checksum
         shell: pwsh
         run: |
-          $file = Get-Item dist/Iniciar-Scouting-v6.exe
+          $file = Get-Item dist/Iniciar-Scouting-v7.exe
           "$((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower())  $($file.Name)" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v5
         with:
-          name: TamanKeet-Scouting-v6-Windows-preview
+          name: TamanKeet-Scouting-v7-Windows-preview
           path: |
-            dist/Iniciar-Scouting-v6.exe
+            dist/Iniciar-Scouting-v7.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - name: Publish experimental prerelease
@@ -96,6 +102,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "scouting-v6-preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag dist/Iniciar-Scouting-v6.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Tamán Keet Scouting v6 - Windows preview" --notes "Download only Iniciar-Scouting-v6.exe. It extracts the full application into LOCALAPPDATA/TamanKeetScouting/versions/v6 and starts both local servers before opening Gemini. Requires existing Python 3.11+, Node.js 22+, FFmpeg and Chrome; the first run installs Python and npm dependencies. Close old Scouting servers and bridge before starting. Older recordings, database and configuration remain in their original folders and are not migrated automatically. Google Chrome profile stays in its existing dedicated local location. No paid API key. Start only if authorized to send pending videos to Gemini. This prerelease requires backend tests, synthetic Chrome smoke test and real packaged launcher startup checks on ports 5173 and 8000 including the proxy. Gemini login and real match analysis are not verified by CI. Unsigned preview."
+          $tag = "scouting-v7-preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag dist/Iniciar-Scouting-v7.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Tamán Keet Scouting v7 - Windows preview" --notes "Download only Iniciar-Scouting-v7.exe. It extracts the full application into LOCALAPPDATA/TamanKeetScouting/versions/v7 and starts both local servers before opening Gemini. Requires existing Python 3.11+, Node.js 22+, FFmpeg and Chrome; the first run installs Python and npm dependencies. Close old Scouting servers and bridge before starting. Older recordings, database and configuration remain in their original folders and are not migrated automatically. Google Chrome profile stays in its existing dedicated local location. No paid API key. Start only if authorized to send pending videos to Gemini. This prerelease requires backend tests, synthetic Chrome smoke test and real packaged launcher startup checks on ports 5173 and 8000 including the proxy. Adds live capture monitoring: local segment position, elapsed capture and match time, queue counts, activity logs, and Gemini stage elapsed time. Gemini Web does not expose an internal video position. Gemini login and real match analysis are not verified by CI. Unsigned preview."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
