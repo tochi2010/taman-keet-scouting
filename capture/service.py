@@ -93,13 +93,18 @@ class CaptureService:
 
     def status(self) -> dict:
         active = bool(self.ffmpeg and self.ffmpeg.poll() is None)
-        size = self.output.stat().st_size if self.output and self.output.exists() else 0
+        try:
+            size = self.output.stat().st_size if self.output else 0
+        except OSError:
+            size = 0
         status = ("LISTENING" if self.signal_mode else "RECORDING") if active else "IDLE"
         if self.signal_mode and self.reconnecting:
             status = "RECONNECTING"
         if active and self.detector and self.detector.playing_since is not None:
             status = "IN_MATCH"
-        return {"active": active, "status": status, "url": self.url, "output": self.display_path(self.output), "bytes": size, "started_at": self.started_at.isoformat() if self.started_at else None, "logs": list(self.logs), "preview_ready": bool(self.preview or size)}
+        position = getattr(self.detector, "last_inspected_second", None) if active and not self.reconnecting else None
+        match_start = self.detector.playing_since if self.detector and status == "IN_MATCH" else None
+        return {"active": active, "status": status, "url": self.url, "output": self.display_path(self.output), "bytes": size, "started_at": self.started_at.isoformat() if self.started_at else None, "elapsed_seconds": max(0, (datetime.now() - self.started_at).total_seconds()) if active and self.started_at else None, "detector_second": position, "match_elapsed_seconds": max(0, position - match_start) if position is not None and match_start is not None else None, "logs": list(self.logs), "preview_ready": bool(self.preview or size)}
 
     def _start_pipeline(self, url: str, scratch: Path | None, output: Path | None):
         stream = subprocess.Popen(
