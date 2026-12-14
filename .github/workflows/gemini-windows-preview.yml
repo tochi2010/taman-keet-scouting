@@ -44,21 +44,23 @@ jobs:
           Expand-Archive source-preview.zip -DestinationPath preview
           Copy-Item dist/TamanKeet-Gemini-Bridge.exe preview/
           if (-not (Test-Path "preview/Iniciar Scouting.exe")) { throw "Missing existing Windows launcher" }
-          Compress-Archive -Path preview/* -DestinationPath dist/TamanKeet-Scouting-Unified-Preview.zip
+          Rename-Item -LiteralPath "preview/Iniciar Scouting.exe" -NewName "Iniciar Scouting v3.exe"
+          Copy-Item dist/TamanKeet-Gemini-Bridge.exe dist/TamanKeet-Gemini-Bridge-v3.exe
+          Compress-Archive -Path preview/* -DestinationPath dist/TamanKeet-Scouting-v3-Preview.zip
       - name: Write SHA256 checksum
         shell: pwsh
         run: |
-          $file = Get-Item dist/TamanKeet-Gemini-Bridge.exe
+          $file = Get-Item dist/TamanKeet-Gemini-Bridge-v3.exe
           $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($file.Name)" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
-          $zip = Get-Item dist/TamanKeet-Scouting-Unified-Preview.zip
+          $zip = Get-Item dist/TamanKeet-Scouting-v3-Preview.zip
           "$((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower())  $($zip.Name)" | Add-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: TamanKeet-Gemini-Bridge-Windows-preview
+          name: TamanKeet-Scouting-v3-Windows-preview
           path: |
-            dist/TamanKeet-Gemini-Bridge.exe
-            dist/TamanKeet-Scouting-Unified-Preview.zip
+            dist/TamanKeet-Gemini-Bridge-v3.exe
+            dist/TamanKeet-Scouting-v3-Preview.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - name: Publish experimental prerelease
@@ -66,6 +68,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "gemini-bridge-preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag dist/TamanKeet-Gemini-Bridge.exe dist/TamanKeet-Scouting-Unified-Preview.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Gemini Web Bridge - experimental Windows preview" --notes "Unified preview ZIP: extract into a separate folder, close previous bridge and local servers, launch Iniciar Scouting.exe. It starts the local services, the bridge console and both Scouting and Gemini tabs in the dedicated Chrome profile. Start only when you authorize sending pending videos to Gemini; sign in if needed. Local browser-only data from a different Chrome profile is not automatically migrated. Stopping the bridge closes its Chrome window; reopen the launcher to restart. Existing Python, Node and FFmpeg requirements remain. Requires installed Chrome and permitted Gemini Web access. The web UI starts/stops the companion. Sign in directly in Google. No API key. UI build, Python syntax and JSON extraction checks only; live Gemini login, uploads and full match accuracy are unverified. Stop on login restrictions or quota. Not code-signed. Do not use as the only scouting method during competition."
+          $tag = "scouting-v3-preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag dist/TamanKeet-Gemini-Bridge-v3.exe dist/TamanKeet-Scouting-v3-Preview.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Tamán Keet Scouting v3 - experimental Windows preview" --notes "Unified preview ZIP: extract into a separate folder, close previous bridge and local servers, launch Iniciar Scouting v3.exe. It starts the local services, the bridge console and both Scouting and Gemini tabs in the dedicated Chrome profile. Start only when you authorize sending pending videos to Gemini; sign in if needed. Local browser-only data from a different Chrome profile is not automatically migrated. Stopping the bridge closes its Chrome window; reopen the launcher to restart. Existing Python, Node and FFmpeg requirements remain. Requires installed Chrome and permitted Gemini Web access. The web UI starts/stops the companion. Sign in directly in Google. No API key. UI build, Python syntax and JSON extraction checks only; live Gemini login, uploads and full match accuracy are unverified. Stop on login restrictions or quota. Not code-signed. Do not use as the only scouting method during competition."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
