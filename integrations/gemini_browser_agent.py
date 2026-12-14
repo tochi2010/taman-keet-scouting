@@ -1,0 +1,135 @@
+"""Experimental, opt-in Gemini Web bridge. No API keys or credential capture."""
+import json
+import os
+import time
+import logging
+from pathlib import Path
+
+import httpx
+from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeout
+
+URL = "https://gemini.google.com/app"
+BASE = "http://127.0.0.1:8000/api/gemini-web-local"
+PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TamanKeetScouting" / "gemini-profile"
+HEADERS = {"X-Scouting-Agent": "hermes-local-bridge"}
+LOG = logging.getLogger(__name__)
+
+
+def extract_result(text, match_id, token=None):
+    """Extract only a matching complete object, never the example/schema."""
+    decoder = json.JSONDecoder()
+    for i, char in enumerate(text):
+        if char != "{":
+            continue
+        try:
+            result, _ = decoder.raw_decode(text[i:])
+        except ValueError:
+            continue
+        if (isinstance(result, dict) and result.get("matchId") == match_id
+                and (token is None or result.get("replyToken") == token)
+                and len(result.get("robots") or []) == 4):
+            return result
+    return None
+
+
+def composer(page):
+    return page.locator("rich-textarea [contenteditable=true], [contenteditable=true][role=textbox]").first
+
+
+def pause_for_login(page):
+    page.goto(URL, wait_until="domcontentloaded")
+    LOG.info("Inicia sesión directamente en Google en la ventana de Chrome si hace falta.")
+    composer(page).wait_for(state="visible", timeout=300000)
+
+
+def attach(page, video):
+    inputs = page.locator("input[type=file]")
+    if inputs.count():
+        # Gemini may have multiple inputs; prefer one that accepts video.
+        video_input = page.locator("input[type=file][accept*='video']")
+        (video_input.first if video_input.count() else inputs.first).set_input_files(str(video))
+    else:
+        page.get_by_role("button", name=r"Subir archivos").count()
+        import re
+        page.get_by_role("button", name=re.compile(r"upload|subir|adjuntar|add files", re.I)).first.click(timeout=15000)
+        with page.expect_file_chooser(timeout=15000) as chooser:
+            page.get_by_text(re.compile(r"^(Upload files|Subir archivos)$", re.I)).last.click()
+        chooser.value.set_files(str(video))
+    page.get_by_text(video.name, exact=False).first.wait_for(state="visible", timeout=120000)
+
+
+def analyze(page, job):
+    import re
+    video = Path(job["clipPath"])
+    if not video.is_file() or video.suffix.lower() != ".mp4":
+        raise ValueError("MP4 local no disponible")
+    page.goto(URL, wait_until="domcontentloaded")
+    composer(page).wait_for(state="visible", timeout=30000)
+    token_match = re.search(r'replyToken="([^"]+)"', job["prompt"])
+    if not token_match:
+        raise ValueError("No se encontró el token del prompt")
+    token = token_match.group(1)
+    attach(page, video)
+    box = composer(page)
+    box.fill(job["prompt"] + "\nPara este envío devuelve un solo objeto JSON completo de los cuatro robots como texto, sin adjuntos ni Markdown.")
+    send = page.get_by_role("button", name=re.compile(r"^(send( message)?|enviar( mensaje)?)$", re.I))
+    send.first.click(timeout=120000)
+    deadline = time.monotonic() + 480
+    responses = page.locator("model-response, message-content")
+    last = None
+    stable_since = None
+    while time.monotonic() < deadline:
+        # Never read the user prompt or the entire page as a model result.
+        if responses.count():
+            text = responses.last.inner_text(timeout=10000)
+            result = extract_result(text, job["id"], token)
+            if result is not None:
+                if text != last:
+                    last, stable_since = text, time.monotonic()
+                elif time.monotonic() - stable_since >= 5:
+                    return result
+        page.wait_for_timeout(1000)
+    raise TimeoutError("Gemini no entregó un JSON completo dentro del plazo")
+
+
+def run():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    PROFILE.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p, httpx.Client(timeout=30, headers=HEADERS) as client:
+        # Separate profile; no cookies or passwords copied from personal Chrome.
+        context = p.chromium.launch_persistent_context(str(PROFILE), channel="chrome", headless=False)
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            pause_for_login(page)
+            while True:
+                try:
+                    response = client.get(BASE + "/agent/next")
+                    response.raise_for_status()
+                    job = response.json().get("job")
+                except httpx.HTTPError:
+                    time.sleep(10)
+                    continue
+                if not job:
+                    time.sleep(5)
+                    continue
+                try:
+                    result = analyze(page, job)
+                    response = client.post(BASE + "/agent/" + job["id"] + "/complete",
+                                           json={"claimId": job["claimId"], "result": result})
+                    response.raise_for_status()
+                    LOG.info("Resultado recibido por el validador local: %s", job["id"])
+                except Exception as exc:
+                    # Do not retry blocked logins, CAPTCHAs, or ambiguous submissions automatically.
+                    LOG.error("Trabajo detenido: %s (%s)", job["id"], type(exc).__name__)
+                    try:
+                        client.post(BASE + "/agent/" + job["id"] + "/fail",
+                                    json={"claimId": job["claimId"], "error": "Puente experimental detenido; revisa Gemini y usa el modo manual."}).raise_for_status()
+                    except httpx.HTTPError:
+                        LOG.warning("La cola recuperará el trabajo al vencer el lease.")
+                    break
+        finally:
+            context.close()
+
+
+if __name__ == "__main__":
+    run()
