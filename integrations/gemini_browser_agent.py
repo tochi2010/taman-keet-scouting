@@ -9,6 +9,7 @@ import httpx
 from playwright.sync_api import sync_playwright, TimeoutError as BrowserTimeout
 
 URL = "https://gemini.google.com/app"
+DASHBOARD = "http://127.0.0.1:5173/?vista=captura"
 BASE = "http://127.0.0.1:8000/api/gemini-web-local"
 PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TamanKeetScouting" / "gemini-profile"
 HEADERS = {"X-Scouting-Agent": "hermes-local-bridge"}
@@ -125,14 +126,29 @@ def analyze(page, job):
 
 
 def run():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     PROFILE.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        handlers=[logging.StreamHandler(), logging.FileHandler(PROFILE.parent / "gemini-bridge.log", encoding="utf-8")],
+    )
     with sync_playwright() as p, httpx.Client(timeout=30, headers=HEADERS) as client:
         # Separate profile; no cookies or passwords copied from personal Chrome.
         context = p.chromium.launch_persistent_context(str(PROFILE), channel="chrome", headless=False)
         try:
-            page = context.pages[0] if context.pages else context.new_page()
+            # Keep the dashboard separate from the automated Gemini tab in the same browser/profile.
+            dashboard = context.pages[0] if context.pages else context.new_page()
+            try:
+                dashboard.goto(DASHBOARD, wait_until="domcontentloaded", timeout=15000)
+            except BrowserTimeout:
+                LOG.warning("El panel local tardó en responder; puedes recargar su pestaña.")
+            page = context.new_page()
+            page.bring_to_front()
             pause_for_login(page)
+            if not stopping():
+                report_status("IDLE", "Gemini disponible; buscando partidos pendientes.")
+                if not dashboard.is_closed():
+                    dashboard.bring_to_front()
             while not stopping():
                 try:
                     response = client.get(BASE + "/agent/next")
