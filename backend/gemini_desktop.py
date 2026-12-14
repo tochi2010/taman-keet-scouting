@@ -72,14 +72,11 @@ def start(request: Request):
         STOP.unlink(missing_ok=True)
         STATUS.unlink(missing_ok=True)
         env = dict(os.environ, TAMAN_KEET_MANAGED_BRIDGE="1")
-        log = HOME / "gemini-bridge.log"
         try:
-            with log.open("ab") as output:
-                process = subprocess.Popen(
-                    [str(EXE)], cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL,
-                    stdout=output, stderr=subprocess.STDOUT,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
+            process = subprocess.Popen(
+                [str(EXE)], cwd=str(ROOT), env=env,
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
         except OSError as exc:
             raise HTTPException(503, "No se pudo iniciar el puente de Windows") from exc
         return snapshot()
