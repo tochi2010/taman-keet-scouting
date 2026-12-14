@@ -16,13 +16,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install application dependencies
+        run: python -m pip install -e ".[test]"
       - name: Install build dependencies
         run: python -m pip install "playwright>=1.50,<2" "httpx>=0.27,<1" "pyinstaller>=6,<7"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - name: Build existing scouting web UI
@@ -34,8 +36,23 @@ jobs:
           python -m py_compile integrations/gemini_browser_agent.py backend/gemini_desktop.py backend/app.py
           python -c "import json; from integrations.gemini_browser_agent import extract_result; d={'matchId':'test','replyToken':'token','robots':[1,2,3,4]}; assert extract_result(json.dumps(d),'test','token')==d; assert extract_result(json.dumps(d),'test','wrong') is None; assert extract_result('{}','test','token') is None"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check full backend test suite
+        run: python -m pytest -q
+      - name: Check launcher PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Get-Location) "start-all.ps1"), [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | Out-String | Write-Error; exit 1 }
       - name: Build Windows executable
         run: python -m PyInstaller --noconfirm --clean --onefile --console --collect-all playwright --name TamanKeet-Gemini-Bridge integrations/gemini_browser_agent.py
+      - name: Run actual packaged EXE with installed Chrome
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path dist/TamanKeet-Gemini-Bridge.exe).Path
+          $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow
+          if ($proc.ExitCode -ne 0) { throw "Packaged browser smoke test failed: $($proc.ExitCode)" }
       - name: Package unified Windows preview
         shell: pwsh
         run: |
@@ -44,23 +61,23 @@ jobs:
           Expand-Archive source-preview.zip -DestinationPath preview
           Copy-Item dist/TamanKeet-Gemini-Bridge.exe preview/
           if (-not (Test-Path "preview/Iniciar Scouting.exe")) { throw "Missing existing Windows launcher" }
-          Rename-Item -LiteralPath "preview/Iniciar Scouting.exe" -NewName "Iniciar Scouting v4.exe"
-          Copy-Item dist/TamanKeet-Gemini-Bridge.exe dist/TamanKeet-Gemini-Bridge-v4.exe
-          Compress-Archive -Path preview/* -DestinationPath dist/TamanKeet-Scouting-v4-Preview.zip
+          Rename-Item -LiteralPath "preview/Iniciar Scouting.exe" -NewName "Iniciar Scouting v5.exe"
+          Copy-Item dist/TamanKeet-Gemini-Bridge.exe dist/TamanKeet-Gemini-Bridge-v5.exe
+          Compress-Archive -Path preview/* -DestinationPath dist/TamanKeet-Scouting-v5-Preview.zip
       - name: Write SHA256 checksum
         shell: pwsh
         run: |
-          $file = Get-Item dist/TamanKeet-Gemini-Bridge-v4.exe
+          $file = Get-Item dist/TamanKeet-Gemini-Bridge-v5.exe
           $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($file.Name)" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
-          $zip = Get-Item dist/TamanKeet-Scouting-v4-Preview.zip
+          $zip = Get-Item dist/TamanKeet-Scouting-v5-Preview.zip
           "$((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower())  $($zip.Name)" | Add-Content -Encoding ascii dist/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
-          name: TamanKeet-Scouting-v4-Windows-preview
+          name: TamanKeet-Scouting-v5-Windows-preview
           path: |
-            dist/TamanKeet-Gemini-Bridge-v4.exe
-            dist/TamanKeet-Scouting-v4-Preview.zip
+            dist/TamanKeet-Gemini-Bridge-v5.exe
+            dist/TamanKeet-Scouting-v5-Preview.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - name: Publish experimental prerelease
@@ -68,6 +85,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "scouting-v4-preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag dist/TamanKeet-Gemini-Bridge-v4.exe dist/TamanKeet-Scouting-v4-Preview.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Tamán Keet Scouting v4 - experimental Windows preview" --notes "Unified preview ZIP: extract into a separate folder, close previous bridge and local servers, launch Iniciar Scouting v4.exe. It starts the local services, the bridge console and both Scouting and Gemini tabs in the dedicated Chrome profile. Start only when you authorize sending pending videos to Gemini; sign in if needed. Local browser-only data from a different Chrome profile is not automatically migrated. Stopping the bridge closes its Chrome window; reopen the launcher to restart. Existing Python, Node and FFmpeg requirements remain. Requires installed Chrome and permitted Gemini Web access. The web UI starts/stops the companion. Sign in directly in Google. No API key. v4 preserves the browser and console on bridge failures and saves diagnostics to LOCALAPPDATA/TamanKeetScouting/gemini-bridge.log. UI build, Python syntax and JSON extraction checks only; live Gemini login, uploads and full match accuracy are unverified. Stop on login restrictions or quota. Not code-signed. Do not use as the only scouting method during competition."
+          $tag = "scouting-v5-preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag dist/TamanKeet-Gemini-Bridge-v5.exe dist/TamanKeet-Scouting-v5-Preview.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Tamán Keet Scouting v5 - experimental Windows preview" --notes "Unified preview ZIP: extract into a separate folder, close previous bridge and local servers, launch Iniciar Scouting v5.exe. It starts the local services, the bridge console and both Scouting and Gemini tabs in the dedicated Chrome profile. Start only when you authorize sending pending videos to Gemini; sign in if needed. Local browser-only data from a different Chrome profile is not automatically migrated. Stopping the bridge closes its Chrome window; reopen the launcher to restart. Existing Python, Node and FFmpeg requirements remain. Requires installed Chrome and permitted Gemini Web access. The web UI starts/stops the companion. Sign in directly in Google. No API key. v5 improves startup, login detection, local HTTP connections and logging. Publication requires backend tests, launcher syntax, UI build and a real packaged EXE smoke test using headless Chrome with a synthetic page and attachment. Live Gemini sign-in, real video upload and full match accuracy are still unverified. Diagnostics: LOCALAPPDATA/TamanKeetScouting/gemini-bridge.log. Stop on login restrictions or quota. Not code-signed. Do not use as the only scouting method during competition."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
