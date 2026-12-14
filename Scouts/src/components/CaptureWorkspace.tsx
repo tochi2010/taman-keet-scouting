@@ -15,6 +15,7 @@ const secondary = button + ' bg-n27 text-fg'
 type Clip = {
   id: string
   number: number
+  durationSeconds?: number | null
   matchNumber: string | number | null
   state: string
   sent: boolean
@@ -35,6 +36,8 @@ type Workspace = {
   capture: string
   active: boolean
   captureMessage?: string | null
+  captureInfo?: { elapsed_seconds?: number | null; detector_second?: number | null; match_elapsed_seconds?: number | null; started_at?: string | null; url?: string | null; bytes?: number; output?: string | null; preview_ready?: boolean }
+  captureLogs?: { time: string; message: string }[]
   inbox: string | null
   clips: Clip[]
 }
@@ -120,9 +123,64 @@ function TwitchSetup() {
   )
 }
 
-type BridgeStatus = { state: string; message: string; matchId: string | null; running: boolean; available: boolean; stopRequested: boolean }
+function clock(seconds?: number | null) {
+  if (seconds == null || !Number.isFinite(seconds)) return '—'
+  const total = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor(total / 60) % 60
+  const s = total % 60
+  return [h, m, s].map(value => String(value).padStart(2, '0')).join(':')
+}
 
-function GeminiBridgePanel({ enabled }: { enabled: boolean }) {
+function LiveMonitor({ workspace, offline }: { workspace: Workspace | null; offline: boolean }) {
+  const info = workspace?.captureInfo
+  const clips = workspace?.clips ?? []
+  const labels: Record<string, string> = { IDLE: 'Sin captura', LISTENING: 'Capturando señal / buscando partido', IN_MATCH: 'Grabando partido', RECORDING: 'Grabando video', RECONNECTING: 'Reconectando señal', STOPPED: 'Detenido' }
+  const pending = clips.filter(isPending).length
+  const analyzing = clips.filter(c => ['AGENT_WORKING', 'WAITING', 'AWAITING_USER', 'RECEIVED'].includes(c.state)).length
+  const done = clips.filter(c => c.state === 'VALIDATED' || c.published).length
+  const issues = clips.filter(c => c.error || ['INVALID', 'EXPIRED', 'DOWNLOAD_FAILED'].includes(c.state)).length
+  const tile = (label: string, value: string | number, detail?: string) => (
+    <div className="min-w-0 rounded-xl bg-n12 p-3">
+      <p className="text-xs text-n75">{label}</p>
+      <p className="mt-1 break-words font-mono text-lg font-bold tabular-nums">{value}</p>
+      {detail && <p className="mt-1 text-xs text-n75">{detail}</p>}
+    </div>
+  )
+  return (
+    <section aria-label="Monitor en vivo" className="mt-4 rounded-xl border border-n33 p-3 sm:p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold">Monitor en vivo</h3>
+        <span className="text-sm font-semibold">{offline ? 'Sin conexión · datos anteriores' : workspace ? (labels[workspace.capture] ?? workspace.capture) : 'Conectando…'}</span>
+      </div>
+      {info?.url && <p className="mb-3 break-all text-xs text-n75">Fuente: {info.url}</p>}
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {tile('Tiempo de captura', clock(info?.elapsed_seconds), 'Tiempo real desde el inicio')}
+        {tile('Detector local', clock(info?.detector_second), 'Último segmento inspeccionado')}
+        {tile('Partido actual', clock(info?.match_elapsed_seconds), 'Desde la trompeta detectada')}
+        {tile('Último archivo', info?.bytes ? (info.bytes / 1048576).toFixed(1) + ' MB' : '—', 'Tamaño guardado, no bytes del directo')}
+        {tile('Videos guardados', clips.length)}
+        {tile('Listos para Gemini', pending)}
+        {tile('En procesamiento', analyzing)}
+        {tile('Validados / incidencias', done + ' / ' + issues)}
+      </div>
+      {info?.output && <p className="mt-2 break-all text-xs text-n75">Último archivo: {info.output}</p>}
+      <p className="mt-2 text-xs text-n75">El detector usa la posición real del último segmento; puede ir detrás del directo. Tras reconectar, la posición de la fuente puede reiniciarse.</p>
+      <details className="mt-3 text-sm" open>
+        <summary className="cursor-pointer font-semibold">Actividad de captura</summary>
+        <div className="mt-2 max-h-44 space-y-1 overflow-y-auto rounded-lg bg-n12 p-2 font-mono text-xs">
+          {workspace?.captureLogs?.length ? [...workspace.captureLogs].reverse().map((log, index) => (
+            <p key={log.time + '-' + index} className="break-words"><span className="text-n75">{log.time.split('T').pop()} · </span>{log.message}</p>
+          )) : <p className="text-n75">Aún no hay actividad de captura.</p>}
+        </div>
+      </details>
+    </section>
+  )
+}
+
+type BridgeStatus = { stageStartedAt?: number | null; updatedAt?: number | null; state: string; message: string; matchId: string | null; running: boolean; available: boolean; stopRequested: boolean }
+
+function GeminiBridgePanel({ enabled, clips }: { enabled: boolean; clips: Clip[] }) {
   const [status, setStatus] = useState<BridgeStatus | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -156,6 +214,8 @@ function GeminiBridgePanel({ enabled }: { enabled: boolean }) {
     } finally { setBusy(false) }
   }
   const labels: Record<string, string> = { STOPPED: 'Detenido', STARTING: 'Iniciando', LOGIN: 'Conectar Google', IDLE: 'Esperando partidos', UPLOADING: 'Subiendo video', ANALYZING: 'Analizando', VALIDATING: 'Validando JSON', OFFLINE: 'Sin conexión local', ERROR: 'Requiere atención' }
+  const activeClip = clips.find(clip => clip.id === status?.matchId)
+  const stageSeconds = status?.stageStartedAt != null ? Date.now() / 1000 - status.stageStartedAt : null
   return (
     <section className="rounded-[18px] border border-n33 bg-n215 p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -164,7 +224,15 @@ function GeminiBridgePanel({ enabled }: { enabled: boolean }) {
         <span className="rounded-full bg-n27 px-3 py-1 text-sm font-semibold">{status ? (labels[status.state] ?? status.state) : 'No disponible'}</span>
       </div>
       <p role="status" className="mt-3 text-sm">{status?.message ?? 'Inicia Captura AI con el paquete de prueba actualizado.'}</p>
-      {status?.matchId && <p className="mt-1 break-all font-mono text-xs text-n75">{status.matchId}</p>}
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="rounded-xl bg-n12 p-3"><p className="text-xs text-n75">Tiempo en esta etapa</p><p className="font-mono text-lg font-bold">{clock(stageSeconds)}</p></div>
+        <div className="rounded-xl bg-n12 p-3"><p className="text-xs text-n75">Video asignado</p><p className="break-all font-mono text-sm font-bold">{activeClip ? activeClip.number + '.mp4' : status?.matchId ?? '—'}</p><p className="text-xs text-n75">{clock(activeClip?.durationSeconds)} de video</p></div>
+        <div className="rounded-xl bg-n12 p-3"><p className="text-xs text-n75">Último estado recibido</p><p className="font-mono text-sm">{status?.updatedAt ? new Date(status.updatedAt * 1000).toLocaleTimeString() : '—'}</p></div>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2 text-xs" aria-label="Etapas del análisis">
+        {['UPLOADING', 'ANALYZING', 'VALIDATING'].map(step => <span key={step} className={'rounded-full px-3 py-1 ' + (status?.state === step ? 'bg-acc font-bold text-on-acc' : 'bg-n27 text-n75')}>{labels[step]}</span>)}
+      </div>
+      <p className="mt-2 text-xs text-n75">Gemini Web no comparte el segundo interno ni el porcentaje de análisis. Se muestra la etapa real y el tiempo transcurrido, no una estimación ficticia.</p>
       {status?.stopRequested && <p className="mt-2 text-sm">Se detendrá al finalizar el trabajo actual.</p>}
       {status && !status.available && <p className="mt-2 text-sm">Falta el ejecutable del puente junto al lanzador.</p>}
       {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
@@ -360,6 +428,7 @@ export function CaptureWorkspace({ openMatches }: { openMatches: () => void }) {
             <UploadSimpleIcon size={16} /> Añadir MP4
           </button>
         </form>
+        <LiveMonitor workspace={workspace} offline={!!connectionError} />
         <TwitchSetup />
         {workspace?.captureMessage && <p className="mt-3 break-words text-xs text-n75">{workspace.captureMessage}</p>}
         <input ref={clipInput} className="hidden" type="file" accept=".mp4,video/mp4" onChange={event => {
@@ -369,7 +438,7 @@ export function CaptureWorkspace({ openMatches }: { openMatches: () => void }) {
         }} />
       </section>
 
-      <GeminiBridgePanel enabled={!!workspace?.enabled} />
+      <GeminiBridgePanel enabled={!!workspace?.enabled && !connectionError} clips={clips} />
 
       {notice && <p role="status" className="whitespace-pre-line break-words rounded-xl bg-n27 px-4 py-3 text-sm">{notice}</p>}
 
@@ -389,6 +458,7 @@ export function CaptureWorkspace({ openMatches }: { openMatches: () => void }) {
                     onClick={() => setSelectedId(clip.id)}
                   >
                     <span><strong className="font-mono">{clip.number}.mp4</strong>
+                      {clip.durationSeconds != null && <span className="block text-xs text-n75">{clock(clip.durationSeconds)}</span>}
                       {clip.matchNumber != null && <span className="block text-xs text-n75">Partido {clip.matchNumber}</span>}
                     </span>
                     <span className={`text-right text-xs ${clip.published ? 'text-grn' : 'text-n75'}`}>{progressLabel(clip)}</span>
