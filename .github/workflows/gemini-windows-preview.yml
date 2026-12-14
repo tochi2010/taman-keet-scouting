@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/gemini-windows-preview.yml'
       - 'integrations/gemini_browser_agent.py'
+      - 'backend/gemini_desktop.py'
+      - 'Scouts/src/components/CaptureWorkspace.tsx'
   workflow_dispatch:
 permissions:
   contents: write
@@ -19,25 +21,43 @@ jobs:
           python-version: '3.11'
       - name: Install build dependencies
         run: python -m pip install "playwright>=1.50,<2" "httpx>=0.27,<1" "pyinstaller>=6,<7"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build existing scouting web UI
+        working-directory: Scouts
+        run: npm ci && npm run build
       - name: Check Python and JSON extraction
         shell: pwsh
         run: |
-          python -m py_compile integrations/gemini_browser_agent.py
+          python -m py_compile integrations/gemini_browser_agent.py backend/gemini_desktop.py backend/app.py
           python -c "import json; from integrations.gemini_browser_agent import extract_result; d={'matchId':'test','replyToken':'token','robots':[1,2,3,4]}; assert extract_result(json.dumps(d),'test','token')==d; assert extract_result(json.dumps(d),'test','wrong') is None; assert extract_result('{}','test','token') is None"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows executable
         run: python -m PyInstaller --noconfirm --clean --onefile --console --collect-all playwright --name TamanKeet-Gemini-Bridge integrations/gemini_browser_agent.py
+      - name: Package unified Windows preview
+        shell: pwsh
+        run: |
+          git archive --format=zip --output=source-preview.zip HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive source-preview.zip -DestinationPath preview
+          Copy-Item dist/TamanKeet-Gemini-Bridge.exe preview/
+          if (-not (Test-Path "preview/Iniciar Scouting.exe")) { throw "Missing existing Windows launcher" }
+          Compress-Archive -Path preview/* -DestinationPath dist/TamanKeet-Scouting-Unified-Preview.zip
       - name: Write SHA256 checksum
         shell: pwsh
         run: |
           $file = Get-Item dist/TamanKeet-Gemini-Bridge.exe
           $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
           "$hash  $($file.Name)" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          $zip = Get-Item dist/TamanKeet-Scouting-Unified-Preview.zip
+          "$((Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower())  $($zip.Name)" | Add-Content -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: TamanKeet-Gemini-Bridge-Windows-preview
           path: |
             dist/TamanKeet-Gemini-Bridge.exe
+            dist/TamanKeet-Scouting-Unified-Preview.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - name: Publish experimental prerelease
@@ -46,5 +66,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "gemini-bridge-preview-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag dist/TamanKeet-Gemini-Bridge.exe dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Gemini Web Bridge - experimental Windows preview" --notes "Companion executable, not a replacement for the stable scouting launcher. Start the existing scouting app in GEMINI_WEB_LOCAL mode first. Requires installed Google Chrome and permitted access to Gemini Web. Sign in yourself in the dedicated browser. No API key. This build checks Python syntax and JSON extraction only; live Gemini login, uploads and full match accuracy are unverified. Stop on login restrictions or quota. Not code-signed. Do not use as the only scouting method during competition."
+          gh release create $tag dist/TamanKeet-Gemini-Bridge.exe dist/TamanKeet-Scouting-Unified-Preview.zip dist/SHA256SUMS.txt --target $env:GITHUB_SHA --prerelease --latest=false --title "Gemini Web Bridge - experimental Windows preview" --notes "Unified preview ZIP: extract into a separate folder, close previous bridge and local servers, launch Iniciar Scouting.exe, then open http://127.0.0.1:5173/?vista=captura and click Conectar e iniciar Gemini. Existing Python, Node and FFmpeg requirements remain. Requires installed Chrome and permitted Gemini Web access. The web UI starts/stops the companion. Sign in directly in Google. No API key. UI build, Python syntax and JSON extraction checks only; live Gemini login, uploads and full match accuracy are unverified. Stop on login restrictions or quota. Not code-signed. Do not use as the only scouting method during competition."
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
