@@ -3,6 +3,8 @@ import json
 import os
 import time
 import logging
+import webbrowser
+import traceback
 from pathlib import Path
 
 import httpx
@@ -23,8 +25,18 @@ def report_status(state, message, match_id=None):
     LOG.info("%s: %s", state, message)
     if MANAGED:
         tmp = STATUS.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"state": state, "message": message, "matchId": match_id}, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(STATUS)
+        try:
+            tmp.write_text(json.dumps({"state": state, "message": message, "matchId": match_id}, ensure_ascii=False), encoding="utf-8")
+            for attempt in range(5):
+                try:
+                    tmp.replace(STATUS)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.1)
+        except OSError:
+            LOG.warning("No se pudo guardar el estado del panel; el puente seguirá activo.")
 
 
 def stopping():
@@ -140,8 +152,8 @@ def run():
             dashboard = context.pages[0] if context.pages else context.new_page()
             try:
                 dashboard.goto(DASHBOARD, wait_until="domcontentloaded", timeout=15000)
-            except BrowserTimeout:
-                LOG.warning("El panel local tardó en responder; puedes recargar su pestaña.")
+            except Exception:
+                LOG.exception("No se pudo abrir el panel local. Puedes recargar su pestaña.")
             page = context.new_page()
             page.bring_to_front()
             pause_for_login(page)
@@ -193,15 +205,44 @@ def run():
                     except httpx.HTTPError:
                         LOG.warning("La cola recuperará el trabajo al vencer el lease.")
                     raise RuntimeError("Trabajo detenido; revisa el panel local.") from exc
+        except Exception:
+            # Preserve the browser and console for investigation, but stop submitting jobs.
+            LOG.exception("Error del puente; el procesamiento automático quedó detenido.")
+            report_status("ERROR", "Puente en pausa por error. Consulta el CMD y gemini-bridge.log; usa Detener antes de reiniciar.")
+            try:
+                while not stopping() and any(not tab.is_closed() for tab in context.pages):
+                    time.sleep(0.5)
+            except Exception:
+                LOG.exception("Chrome ya no está disponible.")
+            raise
         finally:
-            context.close()
+            try:
+                context.close()
+            except Exception:
+                LOG.warning("Chrome ya estaba cerrado.")
 
 
 if __name__ == "__main__":
     try:
         run()
     except Exception:
-        report_status("ERROR", "No se pudo completar el puente. Revisa Chrome, Gemini y la conexión local.")
-        raise
+        LOG.exception("No se pudo completar el puente.")
+        traceback.print_exc()
+        report_status("ERROR", "No se pudo completar el puente. Revisa el CMD y gemini-bridge.log.")
+        if not stopping():
+            try:
+                webbrowser.open(DASHBOARD)
+            except Exception:
+                LOG.warning("Abre el panel local manualmente.")
+            print("ERROR: revisa %LOCALAPPDATA%\\TamanKeetScouting\\gemini-bridge.log", flush=True)
+            if MANAGED:
+                while not stopping():
+                    time.sleep(0.5)
+            else:
+                try:
+                    input("Presiona Enter para cerrar la consola...")
+                except (EOFError, KeyboardInterrupt):
+                    pass
+        raise SystemExit(1)
     else:
         report_status("STOPPED", "Puente detenido.")
