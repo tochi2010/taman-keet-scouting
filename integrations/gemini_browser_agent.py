@@ -143,6 +143,19 @@ def analyze(page, job):
     raise TimeoutError("Gemini no entregó un JSON completo dentro del plazo")
 
 
+def local_services_ready():
+    try:
+        with httpx.Client(timeout=3, trust_env=False) as client:
+            health = client.get("http://127.0.0.1:8000/api/health")
+            health.raise_for_status()
+            data = health.json()
+            if data.get("service") != "taman-keet-ai-scout" or not data.get("ok"):
+                return False
+            return client.get(DASHBOARD).status_code == 200
+    except (httpx.HTTPError, ValueError):
+        return False
+
+
 def run():
     PROFILE.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
@@ -150,6 +163,9 @@ def run():
         format="%(asctime)s %(levelname)s %(message)s",
         handlers=[logging.StreamHandler(), logging.FileHandler(PROFILE.parent / "gemini-bridge.log", encoding="utf-8")],
     )
+    report_status("STARTING", "Verificando los servidores locales.")
+    if not local_services_ready():
+        raise RuntimeError("No están activos los puertos 5173 y 8000. Abre Iniciar Scouting v6.exe, no el ejecutable interno del puente.")
     report_status("STARTING", "Iniciando Chrome y el panel local.")
     with sync_playwright() as p, httpx.Client(timeout=30, headers=HEADERS, trust_env=False) as client:
         # Separate profile; no cookies or passwords copied from personal Chrome.
@@ -281,7 +297,8 @@ if __name__ == "__main__":
         report_status("ERROR", "No se pudo completar el puente. Revisa el CMD y gemini-bridge.log.")
         if not stopping():
             try:
-                webbrowser.open(DASHBOARD)
+                if local_services_ready():
+                    webbrowser.open(DASHBOARD)
             except Exception:
                 LOG.warning("Abre el panel local manualmente.")
             print("ERROR: revisa %LOCALAPPDATA%\\TamanKeetScouting\\gemini-bridge.log", flush=True)
