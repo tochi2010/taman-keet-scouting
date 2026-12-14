@@ -37,7 +37,7 @@ def snapshot():
         try:
             current = read_json(STATUS)
             if isinstance(current, dict):
-                state.update({key: current.get(key) for key in ("state", "message", "matchId")})
+                state.update({key: current.get(key) for key in ("state", "message", "matchId", "stageStartedAt", "updatedAt")})
         except (OSError, ValueError):
             pass
     elif process is not None and process.returncode:
