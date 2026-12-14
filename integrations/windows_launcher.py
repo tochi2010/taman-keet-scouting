@@ -10,7 +10,7 @@ import tempfile
 import traceback
 import zipfile
 
-VERSION = "v6"
+VERSION = "v7"
 HOME = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "TamanKeetScouting"
 
 
