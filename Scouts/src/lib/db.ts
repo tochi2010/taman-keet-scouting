@@ -9,6 +9,13 @@ export interface MatchEntry {
   alliance?: 'red' | 'blue'
   scoutName: string
   createdAt: number
+  capture?: {
+    matchId: string; sourceUrl?: string; updatedAt: string; status: string
+    robot: Record<string, unknown>
+    allianceAutoPoints?: number | null; allianceTeleopPoints?: number | null; allianceEndgamePoints?: number | null
+    scoreboardEvidence?: unknown; officialReview?: unknown; reviewAudit?: unknown; qualityReview?: { status: string; unresolvedCount: number; issues: string[] }
+    syncedValues: Record<string, number | boolean | string>
+  }
   /** field id -> value (number | boolean | string) */
   values: Record<string, number | boolean | string>
 }
@@ -117,6 +124,19 @@ function getDb(name = matchDatabase) {
 export async function saveMatch(entry: MatchEntry) {
   const db = await getDb()
   await db.put('matches', entry)
+}
+
+export async function cacheDatabaseMatches(entries: MatchEntry[], merge: (remote: MatchEntry, local?: MatchEntry) => MatchEntry) {
+  const db = await getDb()
+  const tx = db.transaction('matches', 'readwrite')
+  const saved: MatchEntry[] = []
+  for (const entry of entries) {
+    const merged = merge(entry, await tx.store.get(entry.id))
+    await tx.store.put(merged)
+    saved.push(merged)
+  }
+  await tx.done
+  return saved
 }
 
 export async function listMatches(gameId: string): Promise<MatchEntry[]> {

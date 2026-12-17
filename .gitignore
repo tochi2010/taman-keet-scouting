@@ -27,3 +27,17 @@ client_secret*.json
 credentials.json
 token.json
 google-oauth-*.json
+
+# Runtime privado y empaquetado local
+browser-state/
+build-exe/
+dist-exe/
+*.spec
+data/*.db-wal
+data/*.db-shm
+
+TamanKeetData/
+
+*.exe
+
+*.log

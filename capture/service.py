@@ -22,6 +22,7 @@ class CaptureService:
         self.detector = None
         self.stop_requested = threading.Event()
         self.reconnecting = False
+        self.capture_seconds = None
 
     def log(self, message: str):
         self.logs.append({"time": datetime.now().isoformat(timespec="seconds"), "message": message})
@@ -99,7 +100,7 @@ class CaptureService:
             status = "RECONNECTING"
         if active and self.detector and self.detector.playing_since is not None:
             status = "IN_MATCH"
-        return {"active": active, "status": status, "url": self.url, "output": self.display_path(self.output), "bytes": size, "started_at": self.started_at.isoformat() if self.started_at else None, "logs": list(self.logs), "preview_ready": bool(self.preview or size)}
+        return {"active": active, "status": status, "url": self.url, "output": self.display_path(self.output), "bytes": size, "started_at": self.started_at.isoformat() if self.started_at else None, "logs": list(self.logs), "preview_ready": bool(self.preview or size), "capture_seconds": self.capture_seconds, "elapsed_seconds": (datetime.now()-self.started_at).total_seconds() if self.started_at else None, "disk_free_bytes": shutil.disk_usage(ROOT).free}
 
     def _start_pipeline(self, url: str, scratch: Path | None, output: Path | None):
         stream = subprocess.Popen(
@@ -111,7 +112,18 @@ class CaptureService:
         )
         try:
             command = segment_command("pipe:0") if scratch else ["ffmpeg", "-nostdin", "-i", "pipe:0", "-c", "copy", str(output)]
-            ffmpeg = subprocess.Popen(command, stdin=stream.stdout, cwd=str(scratch) if scratch else None)
+            command[1:1] = ["-progress", "pipe:1", "-nostats"]
+            ffmpeg = subprocess.Popen(command, stdin=stream.stdout, stdout=subprocess.PIPE,
+                                     text=True, encoding="utf-8", cwd=str(scratch) if scratch else None)
+            self.capture_seconds = None
+            def progress_reader():
+                for line in ffmpeg.stdout:
+                    key, _, value = line.strip().partition("=")
+                    if key == "out_time_us":
+                        try: self.capture_seconds = int(value) / 1_000_000
+                        except ValueError: pass
+                ffmpeg.stdout.close()
+            threading.Thread(target=progress_reader, daemon=True, name="ffmpeg-progress").start()
         except OSError:
             stream.terminate()
             stream.wait(timeout=5)

@@ -129,9 +129,9 @@ export async function importCaptureReports(reportIds?: ReadonlySet<string>) {
         }
       }
       if (hasPitEvidence) pits.set(team, pit)
-      const officialRobot = official?.robots.find((row) => row.teamNumber === team)
-      const ownAlliance = official?.alliances[isRed ? 'red' : 'blue']
-      const oppositeAlliance = official?.alliances[isRed ? 'blue' : 'red']
+      const officialRobot = official?.robots?.find((row) => row.teamNumber === team)
+      const ownAlliance = official?.alliances?.[isRed ? 'red' : 'blue']
+      const oppositeAlliance = official?.alliances?.[isRed ? 'blue' : 'red']
       if (officialRobot) {
         for (const key of ['autoLeave', 'autoPark', 'endPark'] as const) {
           if (typeof officialRobot[key] === 'boolean') values[key] = officialRobot[key]
@@ -164,7 +164,7 @@ export async function importCaptureReports(reportIds?: ReadonlySet<string>) {
         incomplete.length ? 'Cobertura incompleta · ' + incomplete.join(' · ') : null,
         pending.length ? 'Datos pendientes de este robot · ' + pending.join(' · ') : null,
         `Informe original: ${new URL(API + reportPath, window.location.origin).href}`,
-        official ? `FTCScout: LEAVE y PARK por robot. Los puntos de Auto y finales son de alianza. Un total oficial de cero HIVE TIPs aplica a ambos robots. ${official.source}` : null,
+        official?.source ? `FTCScout: LEAVE y PARK por robot. Los puntos de Auto y finales son de alianza. Un total oficial de cero HIVE TIPs aplica a ambos robots. ${official.source}` : null,
       ].filter(Boolean).join('\n')
       entries.set(id, {
         id, gameId: 'ftc-biobuzz-2026', matchNumber, teamNumber: String(team),

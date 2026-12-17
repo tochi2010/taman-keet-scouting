@@ -1,3 +1,5 @@
+import { CaptureEvidence } from './CaptureEvidence'
+import { biobuzzConfig } from '../data/biobuzzConfig'
 import { lazy, Suspense, useRef, useState } from 'react'
 import { useScoutStore } from '../store/useScoutStore'
 import { useSyncStore } from '../store/useSyncStore'
@@ -196,7 +198,8 @@ export function MatchList({ openCapture }: { openCapture: () => void }) {
     }
   }
 
-  const fieldIds = config.fields.map((f) => f.id)
+  const displayFields = config.gameId === biobuzzConfig.gameId ? [...config.fields, ...biobuzzConfig.fields.filter(field => !config.fields.some(current => current.id === field.id))] : config.fields
+  const fieldIds = displayFields.map((f) => f.id)
   const [delId, setDelId] = useState<string | null>(null)
   const eventTeams = useEventStore((s) => s.teams)
   const eventMatches = useEventStore((s) => s.matches)
@@ -307,11 +310,15 @@ export function MatchList({ openCapture }: { openCapture: () => void }) {
         <div className="flex flex-col gap-2">
           {rows.map((m) => {
             const side = allianceOf(m)
+            const official = m.capture ? undefined : eventMatches.find((item) => item.matchNumber === Number(m.matchNumber))
             const confirming = delId === m.id
             const meta = [
               m.scoutName || '—',
               side ? `Alianza ${side === 'red' ? 'roja' : 'azul'}` : 'Sin alianza',
-              ...(hasPoints ? [`${ptsOf(m)} pts`] : []),
+              ...(hasPoints ? [`${ptsOf(m)} pts${m.capture ? ' observados (parciales)' : ''}`] : []),
+              ...(official?.redScore != null && official.blueScore != null
+                ? [`Oficial ${official.redScore}–${official.blueScore}`]
+                : []),
             ].join(' · ')
             return (
               <div key={m.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3.5 rounded-[14px] bg-n215 py-3 pl-3.5 pr-3">
@@ -333,7 +340,7 @@ export function MatchList({ openCapture }: { openCapture: () => void }) {
                     <summary className="cursor-pointer font-semibold">Ver scouting</summary>
                     {(['prematch', 'auto', 'teleop', 'endgame', 'subjective'] as const).map((phase) => {
                       const labels = { prematch: 'Inicio', auto: 'Autónomo', teleop: 'TeleOp', endgame: 'Endgame', subjective: 'Subjetivo' }
-                      const fields = config.fields.filter((field) => field.phase === phase)
+                      const fields = displayFields.filter((field) => field.phase === phase)
                       if (!fields.length) return null
                       return (
                         <section key={phase} className="mt-3">
@@ -371,6 +378,7 @@ export function MatchList({ openCapture }: { openCapture: () => void }) {
                         </section>
                       )
                     })}
+                    <CaptureEvidence match={m} />
                   </details>
                 </div>
                 <div className="flex gap-1.5">

@@ -16,7 +16,7 @@ function Test-Ready($Service) {
   try {
     if ($Service.Name -eq "captura") {
       $health = Invoke-RestMethod ($Service.Url + "api/health") -TimeoutSec 2
-      return $health.ok -and $health.service -eq "taman-keet-ai-scout"
+      return $health.ok -and $health.service -eq "taman-keet-ai-scout" -and $health.scouting_sqlite
     }
     $page = Invoke-WebRequest $Service.Url -UseBasicParsing -TimeoutSec 2
     return $page.StatusCode -eq 200 -and $page.Content -match "<title>Scouting"

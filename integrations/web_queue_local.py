@@ -26,6 +26,7 @@ LABELS = {
     "WAITING": "Enviado a Gemini · esperando análisis",
     "RECEIVED": "Resultado recibido · validación pendiente",
     "INVALID": "Resultado recibido · requiere corrección",
+    "SAVING_DATABASE": "Guardando resultado validado en SQLite",
     "VALIDATED": "JSON validado · para revisión de scouting",
     "EXPIRED": "Tiempo de espera agotado",
 }
@@ -86,6 +87,11 @@ def write_state(path, report, state):
         analysis_stage=f"Gemini Web Local: {LABELS[state]}",
     )
     atomic_json(path, report)
+    try:
+        from backend.scouting_store import sync_analysis_job
+        sync_analysis_job(path, report)
+    except Exception:
+        LOGGER.exception("No se pudo reflejar el trabajo en SQLite; se conserva la cola en disco")
 
 
 def jobs():
@@ -147,7 +153,29 @@ def accept_pending(path, report):
         write_state(path, report, "INVALID")
         return
     job.pop("error", None)
+    from integrations.scouting_quality import quality_report
+    report["quality_review"] = quality_report(raw, clip_duration(report))
     report.update(raw_analysis=raw, analysis=analysis)
+    write_state(path, report, "SAVING_DATABASE")
+    save_database(path, report)
+
+
+def save_database(path, report):
+    from backend.scouting_store import persist
+    try:
+        if "official_review" not in report:
+            from integrations.official_compare import compare
+            report["official_review"] = compare(report)
+        persist(path, report)
+    except Exception as exc:
+        LOGGER.exception("No se pudo guardar %s en SQLite", path.stem)
+        previous = report.get("database", {})
+        attempts = previous.get("attempts", 0) + 1
+        report["database"] = {"stored": False, "attempts": attempts,
+            "error": type(exc).__name__, "retry_at": time.time() + min(300, 5 * 2 ** min(attempts, 6))}
+        atomic_json(path, report)
+        return
+    report["database"] = {"stored": True, "saved_at": time.time()}
     write_state(path, report, "VALIDATED")
 
 
@@ -170,6 +198,10 @@ def tick():
             if not job:
                 continue
             state = job["state"]
+            if state == "SAVING_DATABASE":
+                if time.time() >= report.get("database", {}).get("retry_at", 0):
+                    save_database(path, report)
+                continue
             if state in {"DOWNLOAD_PENDING", "DOWNLOADING"}:
                 downloads.append((path, report))
                 continue
@@ -256,7 +288,7 @@ def snapshot(report):
     )}
 
 
-def claim_next(lease_seconds=900):
+def claim_next(lease_seconds=1800):
     """Claim one READY MP4 for a single Hermes UI worker; queue remains durable."""
     with LOCK:
         candidates = sorted(
@@ -317,7 +349,7 @@ def fail_agent_job(path, claim_id, error):
         job["agent_failures"] = job.get("agent_failures", 0) + 1
         job["error"] = str(error)[:500] or "Hermes no pudo completar el envío a Gemini Web"
         job["retry_at"] = time.time() + min(300, 10 * 2 ** min(job["agent_failures"], 5))
-        write_state(path, report, "QUEUED")
+        write_state(path, report, "AWAITING_USER" if str(error).startswith(("Envio realizado", "Revision agotada")) else "QUEUED")
 
 
 def prompt(path, report, *, video_number=None):
@@ -328,7 +360,12 @@ def prompt(path, report, *, video_number=None):
     if not clip.is_file():
         raise ValueError("El MP4 aún no está disponible")
     from integrations.drive_bridge import instructions
-    return instructions(path.stem, job["token"], clip_duration(report), downloadable=True, video_number=video_number)
+    text = instructions(path.stem, job["token"], clip_duration(report), downloadable=video_number is not None, video_number=video_number)
+    if report.get('raw_analysis'):
+        from integrations.scouting_quality import quality_report
+        review = quality_report(report['raw_analysis'], clip_duration(report))
+        text += "\nREVISIÓN DE UN INFORME ANTERIOR: vuelve a comprobar especialmente estas rutas; no asumas que los valores anteriores son ciertos: " + ", ".join(review['unresolvedPaths'])
+    return text
 
 
 def mark_submitted(path):
@@ -388,3 +425,21 @@ def retry_job(path):
 
 def open_gemini_web_url():
     return "https://gemini.google.com/app"
+
+
+def queue_quality_review(path):
+    """Request one revision per prompt version without deleting the saved observation."""
+    from integrations.scouting_quality import PROMPT_VERSION, quality_report
+    with LOCK:
+        report = read_json(path)
+        job = report.get('web_job') or {}
+        if job.get('state') != 'VALIDATED' or not report.get('raw_analysis'):
+            return False
+        if job.get('quality_review_version') == PROMPT_VERSION:
+            return False
+        report['quality_review'] = quality_report(report['raw_analysis'], clip_duration(report))
+        job['quality_review_version'] = PROMPT_VERSION
+        job.pop('error', None)
+        job.pop('retry_at', None)
+        write_state(path, report, 'QUEUED')
+        return True

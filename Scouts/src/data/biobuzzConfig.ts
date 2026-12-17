@@ -23,6 +23,8 @@ export const biobuzzConfig: GameConfig = {
     { id: 'autoTips', label: 'HIVE TIPs completados (Auto)', type: 'counter', phase: 'auto', min: 0, points: 20 },
     { id: 'officialAutoPoints', label: 'Puntos de Auto (oficial)', type: 'number', phase: 'auto', autofill: 'breakdownOwn', breakdownKey: 'autoPoints' },
 
+    { id: 'observedAllianceAutoPoints', label: 'Auto de la alianza (observado en vídeo)', type: 'number', phase: 'auto' },
+
     // TeleOp (2 min)
     { id: 'teleopLaunched', label: 'Elementos lanzados a la CELL (TeleOp)', type: 'counter', phase: 'teleop', min: 0 },
     { id: 'teleopTips', label: 'HIVE TIPs completados (TeleOp)', type: 'counter', phase: 'teleop', min: 0, points: 20 },
