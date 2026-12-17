@@ -44,6 +44,8 @@ def one(sql, params=()):
 @app.on_event("startup")
 def startup():
     init_db()
+    from integrations.browser_manager import start_watchdog
+    start_watchdog()
     from backend.scouting_store import reconcile
     reconcile()
     from capture.automated import start_worker
@@ -60,6 +62,8 @@ def startup():
 
 @app.on_event("shutdown")
 def shutdown():
+    from integrations.browser_manager import WATCH_STOP
+    WATCH_STOP.set()
     from capture.autonomous import STOP as autonomous_stop, WORKER as autonomous_worker
     autonomous_stop.set()
     if autonomous_worker:

@@ -282,7 +282,21 @@ def monitor_instructions():
 def hermes_next(request: Request):
     """Claim the oldest READY job for Hermes. The video remains on this PC."""
     require_hermes(request)
-    return {"job": web_queue_local.claim_next()}
+    try:return {"job": web_queue_local.claim_next(worker_id=request.headers.get('X-Scouting-Worker'))}
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+
+@router.post('/agent/{match_id}/checkpoint')
+async def hermes_checkpoint(match_id:str,request:Request):
+    require_hermes(request)
+    body=await request.body()
+    if len(body)>8192:raise HTTPException(413,'Checkpoint demasiado grande')
+    try:
+        payload=json.loads(body,parse_constant=reject_nonfinite)
+        if not isinstance(payload,dict):raise ValueError('Checkpoint inválido')
+        value=web_queue_local.checkpoint_agent_job(report_path(match_id),payload.get('claimId'),payload.get('checkpoint'))
+    except (ValueError,TypeError) as exc:raise HTTPException(409,str(exc)) from exc
+    return {'checkpoint':value}
 
 
 @router.post("/agent/{match_id}/complete", status_code=202)
@@ -337,7 +351,7 @@ async def hermes_fail(match_id: str, request: Request):
     except (ValueError, json.JSONDecodeError) as exc:
         raise HTTPException(422, "Se requiere JSON con claimId y error") from exc
     try:
-        web_queue_local.fail_agent_job(report_path(match_id), payload.get("claimId"), payload.get("error", ""))
+        web_queue_local.fail_agent_job(report_path(match_id), payload.get("claimId"), payload.get("error", ""),recoverable=payload.get('recoverable') is True,needs_user=payload.get('needsUser') is True)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {"state": "QUEUED"}

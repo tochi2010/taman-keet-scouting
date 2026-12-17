@@ -2,6 +2,7 @@
 import json
 import logging
 import math
+import re
 import secrets
 import threading
 import time
@@ -104,6 +105,8 @@ def jobs():
         try:
             report = read_json(path)
         except (OSError, ValueError):
+            continue
+        if not isinstance(report,dict) or (report.get('web_job') is not None and not isinstance(report['web_job'],dict)):
             continue
         if is_web_report(report):
             yield path, report
@@ -210,7 +213,11 @@ def tick():
                     job.pop("agent_claim_id", None)
                     job.pop("agent_lease_until", None)
                     job["error"] = "Hermes perdió el lease del trabajo; vuelve a intentarlo"
-                    write_state(path, report, "READY")
+                    cp=job.get('agent_checkpoint') or {}
+                    if cp.get('sendIntent') and not cp.get('conversationUrl'):
+                        job['error']='Se interrumpió un envío sin conversación recuperable; se evita reenviarlo a ciegas'
+                        write_state(path,report,'AWAITING_USER')
+                    else:write_state(path, report, "READY")
                 else:
                     occupied += 1
                 continue
@@ -288,14 +295,32 @@ def snapshot(report):
     )}
 
 
-def claim_next(lease_seconds=1800):
+def claim_next(lease_seconds=1800,worker_id=None):
     """Claim one READY MP4 for a single Hermes UI worker; queue remains durable."""
     with LOCK:
+        if worker_id is not None and (not isinstance(worker_id,str) or not re.fullmatch(r'[0-9a-f]{48}',worker_id)):
+            raise ValueError('Identificador de worker inválido')
+        active=[(p,r) for p,r in jobs() if (r.get('web_job') or {}).get('state')=='AGENT_WORKING']
+        if active:
+            path,report=active[0]
+            job=report['web_job']
+            if worker_id and job.get('agent_worker_id')==worker_id:
+                job['agent_lease_until']=time.time()+lease_seconds
+                atomic_json(path,report)
+                return claimed_job(path,report)
+            return None
         candidates = sorted(
             ((path, report) for path, report in jobs()
              if (report.get("web_job") or {}).get("state") == "READY"),
             key=lambda item: (item[1].get("web_job") or {}).get("created", 0),
         )
+        available=[]
+        for path,report in candidates:
+            if not path.with_suffix('.mp4').is_file():
+                report['web_job']['error']='El MP4 no está disponible; se conserva el trabajo y continúa la cola'
+                write_state(path,report,'AWAITING_USER')
+            else:available.append((path,report))
+        candidates=available
         # A single browser UI session handles one file at a time. Other matches
         # stay READY while recording continues and are claimed after this result.
         if any((report.get("web_job") or {}).get("state") == "AGENT_WORKING" for _, report in jobs()):
@@ -308,35 +333,64 @@ def claim_next(lease_seconds=1800):
             job["token"] = generate_token()
         claim_id = secrets.token_hex(24)
         job["agent_claim_id"] = claim_id
+        if worker_id:job['agent_worker_id']=worker_id
         job["agent_lease_until"] = time.time() + lease_seconds
         job["error"] = None
         write_state(path, report, "AGENT_WORKING")
-        return {
-            "id": path.stem,
-            "clipPath": str(path.with_suffix(".mp4").resolve()),
-            "durationSeconds": clip_duration(report),
-            "claimId": claim_id,
-            "prompt": prompt(path, report),
-            "state": "AGENT_WORKING",
-        }
+        return claimed_job(path,report)
+
+
+def claimed_job(path,report):
+    job=report['web_job']
+    return {'id':path.stem,'clipPath':str(path.with_suffix('.mp4').resolve()),
+        'durationSeconds':clip_duration(report),'claimId':job['agent_claim_id'],
+        'prompt':prompt(path,report),'state':'AGENT_WORKING','checkpoint':job.get('agent_checkpoint') or {},'generation':job.get('agent_generation',0)}
+
+
+def checkpoint_agent_job(path,claim_id,checkpoint):
+    from integrations.bridge_recovery import conversation_url
+    allowed={'phase','conversationUrl','previousResponses','previousDigest','reviewRound','sendIntent','submitted'}
+    if not isinstance(checkpoint,dict) or checkpoint.keys()-allowed:raise ValueError('Checkpoint inválido')
+    if checkpoint.get('phase') not in {None,'UPLOADED','AUTO_PENDING','AUTO_DONE','FULL_PENDING','FULL_DONE','REVIEW_PENDING'}:raise ValueError('Fase inválida')
+    if checkpoint.get('conversationUrl') and not conversation_url(checkpoint['conversationUrl']):raise ValueError('Conversación inválida')
+    for key in ('previousResponses','reviewRound'):
+        if key in checkpoint and (type(checkpoint[key]) is not int or not 0<=checkpoint[key]<=10000):raise ValueError('Contador inválido')
+    for key in ('sendIntent','submitted'):
+        if key in checkpoint and type(checkpoint[key]) is not bool:raise ValueError('Estado inválido')
+    with LOCK:
+        report=read_json(path);job=report.get('web_job') or {}
+        if job.get('state')!='AGENT_WORKING' or not secrets.compare_digest(str(job.get('agent_claim_id','')),str(claim_id or '')):
+            raise ValueError('El trabajo no está reclamado por este puente')
+        previous=job.get('agent_checkpoint') or {}
+        previous.update(checkpoint)
+        if previous.get('conversationUrl'):previous['conversationUrl']=conversation_url(previous['conversationUrl'])
+        job.update(agent_checkpoint=previous,agent_lease_until=time.time()+1800,agent_heartbeat=time.time())
+        atomic_json(path,report)
+        return previous
 
 
 def complete_agent_job(path, claim_id, raw):
     with LOCK:
         report = read_json(path)
         job = report.get("web_job") or {}
+        from integrations.bridge_recovery import digest
+        if isinstance(raw,dict) and job.get('agent_completed_claim')==claim_id and job.get('agent_completed_digest')==digest(raw):
+            return
         if job.get("state") != "AGENT_WORKING" or not secrets.compare_digest(
             str(job.get("agent_claim_id", "")), str(claim_id or "")
         ):
             raise ValueError("El trabajo no está reclamado por este Hermes")
-        job.pop("agent_claim_id", None)
-        job.pop("agent_lease_until", None)
         if not isinstance(raw, dict):
             raise ValueError("Gemini debe devolver un objeto JSON")
-        store_result(path, raw)
+        if raw.get('matchId')!=path.stem or raw.get('replyToken')!=job.get('token'):
+            raise ValueError('El JSON no corresponde a este partido y solicitud')
+        atomic_json(local_inbox(path),raw)
+        job.update(agent_completed_claim=claim_id,agent_completed_digest=digest(raw))
+        job.pop('agent_claim_id',None);job.pop('agent_lease_until',None)
+        write_state(path,report,'RECEIVED')
 
 
-def fail_agent_job(path, claim_id, error):
+def fail_agent_job(path, claim_id, error, *,recoverable=False,needs_user=False):
     with LOCK:
         report = read_json(path)
         job = report.get("web_job") or {}
@@ -349,7 +403,12 @@ def fail_agent_job(path, claim_id, error):
         job["agent_failures"] = job.get("agent_failures", 0) + 1
         job["error"] = str(error)[:500] or "Hermes no pudo completar el envío a Gemini Web"
         job["retry_at"] = time.time() + min(300, 10 * 2 ** min(job["agent_failures"], 5))
-        write_state(path, report, "AWAITING_USER" if str(error).startswith(("Envio realizado", "Revision agotada")) else "QUEUED")
+        checkpoint=job.get('agent_checkpoint') or {}
+        ambiguous=checkpoint.get('sendIntent') and not checkpoint.get('conversationUrl')
+        hold=needs_user or job['agent_failures']>=5 or (recoverable and ambiguous)
+        if not recoverable and str(error).startswith(('Envio realizado','Revision agotada')):hold=True
+        if recoverable and ambiguous:job['error']='Envío sin conversación recuperable; se conserva pendiente para evitar duplicarlo'
+        write_state(path, report, 'AWAITING_USER' if hold else 'QUEUED')
 
 
 def prompt(path, report, *, video_number=None):
@@ -419,6 +478,7 @@ def retry_job(path):
         job.pop("error", None)
         job.pop("retry_at", None)
         job["attempts"] += 1
+        new_agent_generation(job)
         write_state(path, report, "QUEUED")
         return "QUEUED"
 
@@ -441,5 +501,13 @@ def queue_quality_review(path):
         job['quality_review_version'] = PROMPT_VERSION
         job.pop('error', None)
         job.pop('retry_at', None)
+        new_agent_generation(job)
         write_state(path, report, 'QUEUED')
         return True
+
+
+def new_agent_generation(job):
+    if job.get('agent_checkpoint'):
+        job['agent_checkpoint_history']=(job.get('agent_checkpoint_history',[])+[job['agent_checkpoint']])[-10:]
+    job.pop('agent_checkpoint',None)
+    job['agent_generation']=job.get('agent_generation',0)+1

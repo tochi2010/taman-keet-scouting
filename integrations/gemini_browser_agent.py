@@ -24,22 +24,26 @@ STATUS = PROFILE.parent / "gemini-bridge-status.json"
 STOP = PROFILE.parent / "gemini-bridge-stop"
 
 
-def report_status(state, message, match_id=None):
-    LOG.info("%s: %s", state, message)
-    if MANAGED:
-        tmp = STATUS.with_suffix(".tmp")
-        try:
-            tmp.write_text(json.dumps({"state": state, "message": message, "matchId": match_id}, ensure_ascii=False), encoding="utf-8")
-            for attempt in range(5):
-                try:
-                    tmp.replace(STATUS)
-                    break
-                except PermissionError:
-                    if attempt == 4:
-                        raise
-                    time.sleep(0.1)
-        except OSError:
-            LOG.warning("No se pudo guardar el estado del panel; el puente seguirá activo.")
+_CURRENT_STATUS={'state':'STARTING','message':'Iniciando puente','matchId':None}
+_LAST_STATUS_WRITE=0
+
+
+def report_status(state,message,match_id=None):
+    global _CURRENT_STATUS
+    value={'state':state,'message':message,'matchId':match_id}
+    if value!=_CURRENT_STATUS:LOG.info('%s: %s',state,message)
+    _CURRENT_STATUS=value
+    touch_status(force=True)
+
+
+def touch_status(force=False):
+    global _LAST_STATUS_WRITE
+    if not MANAGED or (not force and time.monotonic()-_LAST_STATUS_WRITE<10):return
+    from integrations.drive_bridge import atomic_json
+    try:
+        atomic_json(STATUS,dict(_CURRENT_STATUS,updatedAt=time.time(),processId=os.getpid()))
+        _LAST_STATUS_WRITE=time.monotonic()
+    except OSError:LOG.warning('No se pudo actualizar el estado; la cola sigue guardada')
 
 
 def stopping():
@@ -49,6 +53,7 @@ def stopping():
 def pause(seconds):
     deadline = time.monotonic() + seconds
     while not stopping() and time.monotonic() < deadline:
+        touch_status()
         time.sleep(0.25)
 
 
@@ -101,12 +106,12 @@ def attach(page, video):
     else:
         page.get_by_role("button", name=r"Subir archivos").count()
         import re
-        page.get_by_role("button", name=re.compile(r"upload|subir|adjuntar|add files", re.I)).first.click(timeout=15000)
+        page.get_by_role("button", name=re.compile(r"upload|subir|adjuntar|add files|adicionar arquivos|anexar", re.I)).first.click(timeout=15000)
         with page.expect_file_chooser(timeout=15000) as chooser:
-            page.get_by_text(re.compile(r"^(Upload files|Subir archivos)$", re.I)).last.click()
+            page.get_by_text(re.compile(r"^(Upload files|Subir archivos|Carregar arquivos|Fazer upload de arquivos)$", re.I)).last.click()
         chooser.value.set_files(str(video))
     import re
-    page.get_by_role("button", name=re.compile(r"quitar archivo adjunto|remove attachment|remove file",re.I)).first.wait_for(state="visible", timeout=120000)
+    page.get_by_role("button", name=re.compile(r"quitar archivo adjunto|remove attachment|remove file|remover arquivo|remover anexo|eliminar archivo",re.I)).first.wait_for(state="visible", timeout=120000)
 
 
 def autonomous_first_pass(page,job,token,send,client):
@@ -207,103 +212,8 @@ def local_services_ready():
 
 
 def run():
-    PROFILE.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        handlers=[logging.StreamHandler(), logging.FileHandler(PROFILE.parent / "gemini-bridge.log", encoding="utf-8")],
-    )
-    report_status("STARTING", "Verificando los servidores locales.")
-    if not local_services_ready():
-        raise RuntimeError("No están activos los puertos 5173 y 8000. Abre Iniciar Scouting v6.exe, no el ejecutable interno del puente.")
-    report_status("STARTING", "Iniciando Chrome y el panel local.")
-    with sync_playwright() as p, httpx.Client(timeout=30, headers=HEADERS, trust_env=False) as client:
-        # Separate profile; no cookies or passwords copied from personal Chrome.
-        context = p.chromium.launch_persistent_context(str(PROFILE), channel="chrome", headless=False, chromium_sandbox=True)
-        try:
-            # Keep the dashboard separate from the automated Gemini tab in the same browser/profile.
-            dashboard = context.pages[0] if context.pages else context.new_page()
-            try:
-                dashboard.goto(DASHBOARD, wait_until="domcontentloaded", timeout=15000)
-            except Exception:
-                LOG.exception("No se pudo abrir el panel local. Puedes recargar su pestaña.")
-            page = context.new_page()
-            page.bring_to_front()
-            pause_for_login(page)
-            if not stopping():
-                report_status("IDLE", "Gemini disponible; buscando partidos pendientes.")
-                if not dashboard.is_closed():
-                    dashboard.bring_to_front()
-            while not stopping():
-                if page.is_closed():
-                    raise RuntimeError("La pestaña de Gemini fue cerrada; reinicia el puente.")
-                try:
-                    response = client.get(BASE + "/agent/next")
-                    response.raise_for_status()
-                    job = response.json().get("job")
-                except httpx.HTTPError:
-                    report_status("OFFLINE", "Captura AI no responde; abre la plataforma local.")
-                    pause(10)
-                    continue
-                if not job:
-                    report_status("IDLE", "Sin partidos listos. Añade un MP4 o inicia la captura.")
-                    pause(5)
-                    continue
-                try:
-                    result = analyze(page, job, client)
-                    response = client.post(BASE + "/agent/" + job["id"] + "/complete",
-                                           json={"claimId": job["claimId"], "result": result})
-                    response.raise_for_status()
-                    report_status("VALIDATING", "JSON recibido; esperando validación local.", job["id"])
-                    for _ in range(30):
-                        try:
-                            workspace = client.get(BASE + "/workspace")
-                            workspace.raise_for_status()
-                            clip = next((item for item in workspace.json().get("clips", []) if item["id"] == job["id"]), None)
-                            if clip and clip["state"] == "VALIDATED":
-                                report_status("IDLE", "JSON validado. Puedes revisarlo y enviarlo a Partidos.", job["id"])
-                                break
-                            if clip and clip["state"] == "INVALID":
-                                raise ValueError("JSON rechazado por el validador.")
-                        except httpx.HTTPError:
-                            pass
-                        time.sleep(1)
-                    else:
-                        report_status("IDLE", "JSON recibido; consulta la validación en Captura.", job["id"])
-                except Exception as exc:
-                    from integrations.scouting_quality import ReviewBlocked
-                    if isinstance(exc, ReviewBlocked):
-                        client.post(BASE + "/agent/" + job["id"] + "/fail",
-                                    json={"claimId": job["claimId"], "error": "Revision agotada: "+str(exc)}).raise_for_status()
-                        report_status("REVIEW_REQUIRED", "Este clip no pudo confirmarse; continúo con los demás.", job["id"])
-                        continue
-                    # Do not retry blocked logins, CAPTCHAs, or ambiguous submissions automatically.
-                    report_status("ERROR", "El análisis se detuvo. Revisa Gemini o usa el modo manual.", job["id"])
-                    LOG.exception("Trabajo detenido: %s (%s)", job["id"], type(exc).__name__)
-                    try:
-                        client.post(BASE + "/agent/" + job["id"] + "/fail",
-                                    json={"claimId": job["claimId"], "error": "Envio realizado; revisa Gemini antes de reintentar." if job.get("submitted") else "No se envio el video; revisa Gemini y reinicia el puente."}).raise_for_status()
-                    except httpx.HTTPError:
-                        LOG.warning("La cola recuperará el trabajo al vencer el lease.")
-                    raise RuntimeError("Trabajo detenido; revisa el panel local.") from exc
-        except Exception:
-            # Preserve the browser and console for investigation, but stop submitting jobs.
-            LOG.exception("Error del puente; el procesamiento automático quedó detenido.")
-            report_status("ERROR", "Puente en pausa por error. Consulta el CMD y gemini-bridge.log; usa Detener antes de reiniciar.")
-            try:
-                while not stopping() and any(not tab.is_closed() for tab in context.pages):
-                    live = next((tab for tab in context.pages if not tab.is_closed()), None)
-                    if live is None:
-                        break
-                    live.wait_for_timeout(500)
-            except Exception:
-                LOG.exception("Chrome ya no está disponible.")
-            raise
-        finally:
-            try:
-                context.close()
-            except Exception:
-                LOG.warning("Chrome ya estaba cerrado.")
+    from integrations.resilient_bridge import run as recoverable_run
+    return recoverable_run(sys.modules[__name__])
 
 
 def self_test():

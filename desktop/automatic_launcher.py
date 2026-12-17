@@ -9,6 +9,10 @@ def main():
     root=Path(os.environ.get('TAMAN_KEET_DATA_ROOT',str(default))).resolve()
     root.mkdir(parents=True,exist_ok=True)
     os.environ['TAMAN_KEET_DATA_ROOT']=str(root)
+    if '--bridge-self-test' in sys.argv:
+        from integrations.gemini_browser_agent import self_test
+        self_test()
+        return
     if sys.argv[1:3]==['-m','yt_dlp']:
         import yt_dlp
         yt_dlp.main(sys.argv[3:])
