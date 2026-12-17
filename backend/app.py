@@ -625,6 +625,12 @@ def bridge_stop():
     from integrations.browser_manager import stop
     return stop()
 
+@app.post('/api/automatic/bridge/repair',dependencies=[Depends(automatic_action)])
+def bridge_repair():
+    """Force full bridge reset: stop process, nuke Chrome profile, restart fresh."""
+    from integrations.browser_manager import force_restart
+    return force_restart()
+
 @app.middleware('http')
 async def packaged_frontend_api(request: Request, call_next):
     if request.scope['path'].startswith('/ai-api/'):

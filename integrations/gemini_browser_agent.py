@@ -38,7 +38,7 @@ def report_status(state,message,match_id=None):
 
 def touch_status(force=False):
     global _LAST_STATUS_WRITE
-    if not MANAGED or (not force and time.monotonic()-_LAST_STATUS_WRITE<10):return
+    if not MANAGED or (not force and time.monotonic()-_LAST_STATUS_WRITE<3):return
     from integrations.drive_bridge import atomic_json
     try:
         atomic_json(STATUS,dict(_CURRENT_STATUS,updatedAt=time.time(),processId=os.getpid()))

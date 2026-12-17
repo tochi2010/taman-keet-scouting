@@ -34,7 +34,7 @@ def main():
     instance_mutex=None
     if sys.platform=='win32' and not args.self_test:
         import ctypes,hashlib,re
-        mutex_name='Local\\TamanKeetScouting-'+hashlib.sha256(str(root).encode()).hexdigest()[:16]
+        mutex_name='Local\\TamanKeetScouting-'+hashlib.sha256((str(root)+str(os.getpid())).encode()).hexdigest()[:16]
         instance_mutex=ctypes.windll.kernel32.CreateMutexW(None,False,mutex_name)
         if not instance_mutex:raise OSError('No se pudo reservar la instancia local')
         if ctypes.windll.kernel32.GetLastError()==183:
@@ -99,9 +99,30 @@ def main():
             try:start(args.url)
             except Exception:pass
         if not args.no_browser:
-            webbrowser.open(origin+'/control')
-            from integrations.browser_manager import start
-            start()
+            # Try to open in Chrome explicitly, fallback to default
+            chrome_opened = False
+            for browser_name in ('chrome', 'google-chrome', 'chromium', 'chromium-browser'):
+                try:
+                    browser = webbrowser.get(browser_name)
+                    browser.open(origin+'/control')
+                    chrome_opened = True
+                    break
+                except webbrowser.Error:
+                    continue
+            if not chrome_opened:
+                webbrowser.open(origin+'/control')
+            # Start managed Gemini bridge (opens Chrome with Gemini profile)
+            from integrations.browser_manager import start as start_bridge
+            start_bridge()
+            # Fallback: also open Gemini Web directly in default browser
+            import threading, time
+            def open_gemini_fallback():
+                time.sleep(3)
+                try:
+                    webbrowser.open('https://gemini.google.com/app')
+                except Exception:
+                    pass
+            threading.Thread(target=open_gemini_fallback, daemon=True).start()
     threading.Thread(target=open_app,daemon=True).start()
     import uvicorn
     print('Tamán Keet: '+origin+'/control',flush=True)
