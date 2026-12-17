@@ -1,3 +1,4 @@
+import { openTeam } from '../lib/autonomous'
 import { useMemo, useState } from 'react'
 import { useEventStore } from '../store/useEventStore'
 import { useScoutStore } from '../store/useScoutStore'
@@ -87,7 +88,7 @@ export function PitScouting() {
                 <button
                   key={team.teamNumber}
                   className={`flex min-h-[108px] flex-col items-start gap-1.5 rounded-2xl border bg-n215 p-3.5 text-left hover:bg-n24 ${team.teamNumber === us ? 'border-acc' : 'border-n215'}`}
-                  onClick={() => setActiveTeam(team)}
+                  onClick={() => { setActiveTeam(team); openTeam(team.teamNumber) }}
                 >
                   <span className="font-mono text-[22px] font-bold">{team.teamNumber}</span>
                   <span className="flex-1 text-sm font-semibold">{team.name}</span>

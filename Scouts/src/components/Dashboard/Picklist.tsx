@@ -1,3 +1,4 @@
+import { openTeam } from '../../lib/autonomous'
 import { useMemo, useState } from 'react'
 import type { PredictorTeam } from './MatchPredictor'
 import { usePicklistStore, type Tier } from '../../store/usePicklistStore'
@@ -104,7 +105,7 @@ export function Picklist({ teams: roster, eventId }: { teams: PredictorTeam[]; e
                     className={`flex flex-col gap-1.5 rounded-[10px] bg-n27 px-3 py-2.5 ${editable ? 'cursor-grab active:cursor-grabbing' : ''}`}
                   >
                     <div className="flex items-baseline gap-2">
-                      <span className="font-mono font-bold">{t.teamNumber}</span>
+                      <button className="font-mono font-bold" onClick={()=>openTeam(t.teamNumber)}>{t.teamNumber}</button>
                       <span className="flex-1 truncate text-[13px]">{namesByNumber.get(t.teamNumber)}</span>
                       {v > 0 && <span className="text-[11px] text-n75">{v} votos</span>}
                     </div>

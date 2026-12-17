@@ -109,7 +109,23 @@ def attach(page, video):
     page.get_by_role("button", name=re.compile(r"quitar archivo adjunto|remove attachment|remove file",re.I)).first.wait_for(state="visible", timeout=120000)
 
 
-def analyze(page, job):
+def autonomous_first_pass(page,job,token,send,client):
+    """Same uploaded MP4 and conversation; preliminary routes arrive before TeleOp."""
+    from integrations.autonomous_exchange import prompt as auto_prompt
+    report_status('AUTONOMOUS','Gemini está identificando robots y reconstruyendo AUTO automáticamente',job['id'])
+    box=composer(page)
+    box.click(timeout=30000)
+    page.keyboard.insert_text(auto_prompt(job['id'],token,job['durationSeconds']))
+    baseline=page.locator('model-response').count()
+    send.first.click(timeout=120000)
+    job['submitted']=True
+    result=wait_for_model_result(page,job['id'],token,baseline,240)
+    response=client.post(BASE+'/agent/'+job['id']+'/autonomous',json={'claimId':job['claimId'],'result':result})
+    response.raise_for_status()
+    return response.json()
+
+
+def analyze(page, job, client=None):
     import re
     job["submitted"] = False
     video = Path(job["clipPath"])
@@ -124,12 +140,19 @@ def analyze(page, job):
     report_status("UPLOADING", "Adjuntando MP4 a Gemini", job["id"])
     attach(page, video)
     if stopping(): raise RuntimeError("Puente detenido por el usuario")
+    send = page.get_by_role("button", name=re.compile(r"^(send( message)?|enviar( mensaje)?)$", re.I))
+    if client is not None:
+        try:
+            autonomous_first_pass(page,job,token,send,client)
+        except (ValueError,TimeoutError,httpx.HTTPError) as exc:
+            # A limited first pass never prevents full-match scouting or fabricates a route.
+            LOG.warning('AUTO preliminar no confirmado (%s); sigue el análisis completo',type(exc).__name__)
+            report_status('AUTONOMOUS_LIMITED','Primera pasada de AUTO incompleta; continúo la revisión del partido',job['id'])
     box = composer(page)
     page.bring_to_front()
     box.click(timeout=30000)
     page.keyboard.insert_text(job["prompt"] + "\nPara este envio devuelve un solo objeto JSON completo de los cuatro robots como texto, sin adjuntos ni Markdown.")
     baseline = page.locator("model-response").count()
-    send = page.get_by_role("button", name=re.compile(r"^(send( message)?|enviar( mensaje)?)$", re.I))
     send.first.click(timeout=120000)
     job["submitted"] = True
     report_status("ANALYZING", "Esperando el análisis de Gemini", job["id"])
@@ -227,7 +250,7 @@ def run():
                     pause(5)
                     continue
                 try:
-                    result = analyze(page, job)
+                    result = analyze(page, job, client)
                     response = client.post(BASE + "/agent/" + job["id"] + "/complete",
                                            json={"claimId": job["claimId"], "result": result})
                     response.raise_for_status()

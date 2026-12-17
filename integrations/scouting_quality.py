@@ -9,7 +9,7 @@ MAX_REPAIR_ROUNDS = 3
 def unresolved_paths(raw):
     from integrations.drive_bridge import SCOREBOARD_FIELDS, result_schema
     paths = [f'/{field}' for field in SCOREBOARD_FIELDS if raw.get(field) is None]
-    fields = result_schema()['properties']['robots']['items']['properties']
+    fields = result_schema()['properties']['robots']['items']['required']
     for index, robot in enumerate(raw.get('robots') or []):
         if not isinstance(robot, dict):
             continue

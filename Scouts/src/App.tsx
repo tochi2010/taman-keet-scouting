@@ -25,13 +25,15 @@ import { EventsTab } from './components/EventsTab'
 import { PitScouting } from './components/PitScouting'
 import type { MatchEntry } from './lib/db'
 import { AutomaticScouting } from './components/AutomaticScouting'
+import { AutonomousScouting, TeamDetail } from './components/TeamDetail'
 import { loadGameConfig } from './lib/db'
 
 const Dashboard = lazy(() => import('./components/Dashboard/Dashboard').then((m) => ({ default: m.Dashboard })))
 
-type Tab = 'automatic' | 'scout' | 'capture' | 'matches' | 'pit' | 'events' | 'dashboard' | 'admin'
+type Tab = 'autonomous' | 'automatic' | 'scout' | 'capture' | 'matches' | 'pit' | 'events' | 'dashboard' | 'admin'
 
 const tabs: { id: Tab; label: string; icon: Icon }[] = [
+  { id: 'autonomous', label: 'Autónomo', icon: ChartBarIcon },
   { id: 'scout', label: 'Scouting', icon: ClipboardTextIcon },
   { id: 'capture', label: 'Captura manual', icon: VideoCameraIcon },
   { id: 'automatic', label: 'Captura automática', icon: VideoCameraIcon },
@@ -43,12 +45,15 @@ const tabs: { id: Tab; label: string; icon: Icon }[] = [
 ]
 
 export default function App() {
+  const [detailTeam,setDetailTeam] = useState<string|null>(null)
+  useEffect(()=>{function open(e:Event){setDetailTeam((e as CustomEvent<string>).detail)}window.addEventListener('scouting:team',open);return()=>window.removeEventListener('scouting:team',open)},[])
   const { init, loaded, config, matches, setConfig } = useScoutStore()
   const initPit = usePitStore((s) => s.init)
   const { theme, accFRC, accFTC } = useDisplayPrefsStore()
   const team = useTeam()
   const [tab, setTab] = useState<Tab>(() => {
     const view = new URLSearchParams(window.location.search).get('vista')
+    if (view === 'autonomo') return 'autonomous'
     if (view === 'automatica') return 'automatic'
     if (view === 'captura') return 'capture'
     if (view === 'partidos') return 'matches'
@@ -198,6 +203,8 @@ export default function App() {
         )}
 
         <main className="mx-auto max-w-[1240px] pb-24 sm:pb-8">
+          {tab === 'autonomous' && <AutonomousScouting />}
+          {detailTeam && <TeamDetail key={detailTeam} team={detailTeam} onClose={()=>setDetailTeam(null)} />}
             <DatabaseSyncStatus openMatches={openCapturedMatches} />
           {tab === 'scout' && <MatchForm />}
           {tab === 'automatic' && <AutomaticScouting openMatches={openCapturedMatches} />}

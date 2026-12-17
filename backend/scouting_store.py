@@ -73,6 +73,10 @@ def persist(path, report):
         validation_status=excluded.validation_status,publication_status=excluded.publication_status,updated_at=excluded.updated_at''',values)
         c.execute('DELETE FROM gemini_robots WHERE match_id=?',(mid,))
         c.executemany('INSERT INTO gemini_robots VALUES(?,?,?,?,?)',[(mid,r['teamNumber'],r['alliance'],encode(r),stamp) for r in robots])
+    from backend.autonomous import ingest_report
+    ingest_report(Path(path),report)
+    from integrations.autonomous_exchange import schedule_from_analysis
+    schedule_from_analysis(Path(path),report)
     return not unchanged
 
 

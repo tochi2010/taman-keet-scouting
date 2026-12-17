@@ -1,3 +1,4 @@
+import { openTeam } from '../lib/autonomous'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowsOutIcon, CalendarDotsIcon } from '@phosphor-icons/react'
 import schedule from '../data/horario-mxtlq.json'
@@ -165,7 +166,7 @@ export function ScoutingSchedule() {
                     <ul className="grid gap-1.5">
                       {match[alliance].map((assignment) => (
                         <li key={assignment.station} className="flex flex-wrap items-baseline gap-x-2 text-sm">
-                          <span className="font-mono font-extrabold">#{assignment.teamNumber}</span>
+                          <button className="font-mono font-extrabold" onClick={e=>{e.stopPropagation();openTeam(assignment.teamNumber)}}>#{assignment.teamNumber}</button>
                           <span className="font-semibold">{assignment.scoutId}</span>
                         </li>
                       ))}

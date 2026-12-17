@@ -1,3 +1,4 @@
+import { openTeam } from '../lib/autonomous'
 import { CheckCircleIcon, CloudArrowDownIcon, WarningIcon } from '@phosphor-icons/react'
 import { useScoutStore } from '../store/useScoutStore'
 import { useEventStore } from '../store/useEventStore'
@@ -122,7 +123,7 @@ export function EventsTab() {
                 className={`grid grid-cols-[44px_80px_minmax(0,1fr)_80px_56px] items-center gap-2 px-3.5 py-3 text-[15px] ${r.teamNumber === us ? 'bg-acc/10' : ''}`}
               >
                 <span className="font-mono font-bold text-n75">{r.rank}</span>
-                <span className="font-mono font-bold">{r.teamNumber}</span>
+                <button className="font-mono font-bold" onClick={()=>openTeam(r.teamNumber)}>{r.teamNumber}</button>
                 <span className="truncate">{nameOf(r.teamNumber)}</span>
                 <span className="font-mono text-[13px]">
                   {r.wins}-{r.losses}-{r.ties ?? 0}

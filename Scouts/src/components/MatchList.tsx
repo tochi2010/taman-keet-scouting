@@ -1,5 +1,6 @@
 import { CaptureEvidence } from './CaptureEvidence'
 import { biobuzzConfig } from '../data/biobuzzConfig'
+import { openTeam } from '../lib/autonomous'
 import { lazy, Suspense, useRef, useState } from 'react'
 import { useScoutStore } from '../store/useScoutStore'
 import { useSyncStore } from '../store/useSyncStore'
@@ -330,7 +331,7 @@ export function MatchList({ openCapture }: { openCapture: () => void }) {
                 </div>
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-mono text-lg font-bold">{m.teamNumber}</span>
+                    <button className="font-mono text-lg font-bold" onClick={()=>openTeam(m.teamNumber)}>{m.teamNumber}</button>
                     <span className="truncate font-semibold">
                       {eventTeams.find((t) => String(t.teamNumber) === m.teamNumber)?.name ?? 'Equipo'}
                     </span>

@@ -29,6 +29,8 @@ app = FastAPI(title="Taman Keet AI Scout", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
 from backend.scouting_api import router as scouting_router
 app.include_router(scouting_router)
+from backend.autonomous_api import router as autonomous_router
+app.include_router(autonomous_router)
 app.include_router(web_router)
 app.include_router(web_local_router)
 app.include_router(twitch_setup_router)
@@ -46,6 +48,8 @@ def startup():
     reconcile()
     from capture.automated import start_worker
     start_worker()
+    from capture.autonomous import start_worker as start_autonomous
+    start_autonomous()
     if settings.gemini_web:
         web_queue.start_worker()
     if settings.gemini_web_local:
@@ -56,6 +60,10 @@ def startup():
 
 @app.on_event("shutdown")
 def shutdown():
+    from capture.autonomous import STOP as autonomous_stop, WORKER as autonomous_worker
+    autonomous_stop.set()
+    if autonomous_worker:
+        autonomous_worker.join(timeout=2)
     from capture.automated import stop
     stop()
     from integrations.browser_manager import stop as stop_browser
@@ -568,7 +576,11 @@ def automatic_action(request: Request):
 @app.post('/api/automatic/start',dependencies=[Depends(automatic_action)])
 def automatic_start(url: str,event: str | None=None):
     from capture.automated import start
-    try:return start(url,event)
+    try:
+        result=start(url,event)
+        from integrations.browser_manager import start as start_gemini
+        start_gemini()
+        return result
     except ValueError as exc:raise HTTPException(409,str(exc)) from exc
 
 @app.get('/api/automatic/status')

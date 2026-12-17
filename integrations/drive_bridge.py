@@ -97,6 +97,29 @@ def result_schema():
         },
     }
     robot["required"] = list(robot["properties"])
+    # Additions are optional: every previous Gemini JSON remains importable.
+    properties['autoStartMp4Seconds'] = {'type':['number','null'],'minimum':0}
+    properties['autoStartEvidence'] = {'type':['object','null'],'properties':{
+        'seconds':{'type':'array','items':{'type':'number'}},
+        'source':{'type':'string'},'confidence':{'type':'number','minimum':0,'maximum':1},
+        'notes':{'type':'string'}},'additionalProperties':False}
+    from integrations.autonomous_exchange import calibration_schema
+    properties['autoCalibration']=calibration_schema()
+    point = robot['properties']['track']['items']['properties']
+    point.update({
+        'orientation':{'type':['number','null']},'direction':{'type':['number','null']},
+        'confidence':{'type':['number','null'],'minimum':0,'maximum':1},
+        'evidence':{'type':['string','null']},'source':{'type':'string'},
+        'segment':{'type':'integer','minimum':0},'action':{'type':['string','null']},
+        'calibrationStatus':{'enum':['VALID','UNVERIFIED','INVALID']}})
+    robot['properties']['trackingGaps'] = {'type':['array','null'],'items':{
+        'type':'object','required':['start','end','reason'],'additionalProperties':False,
+        'properties':{'start':{'type':'number','minimum':0},'end':{'type':'number','minimum':0},'reason':{'type':'string'}}}}
+    robot['properties']['autonomousActions'] = {'type':['array','null'],'items':{
+        'type':'object','required':['type','second','evidence'],'additionalProperties':False,
+        'properties':{'type':{'type':'string'},'second':{'type':'number','minimum':0},
+            'x':{'type':['number','null'],'minimum':0,'maximum':100},'y':{'type':['number','null'],'minimum':0,'maximum':100},
+            'evidence':{'type':'string'},'confidence':{'type':['number','null'],'minimum':0,'maximum':1},'completed':{'type':['boolean','null']}}}}
     return schema
 
 
@@ -308,6 +331,25 @@ Guía de llenado para Scouting
    preferible a un número inventado. La app devolverá los errores y omisiones
    para otra pasada; no declares "completo" por llenar claves sin datos.
 
+AUTONOMOUS SCOUTING: registra opcionalmente autoStartMp4Seconds, el inicio REAL
+del autónomo dentro del MP4, y autoStartEvidence con seconds, source,
+confidence y notes del reloj, marcador o audio que lo demuestran. Nunca asumas
+que el MP4 empieza con AUTO. Los puntos track siguen en segundos del MP4.
+AUTO abarca [autoStartMp4Seconds, autoStartMp4Seconds+30]. Intenta observar
+posiciones cada 0.25 s solo cuando sean verificables. No interpoles oclusiones.
+Registra trackingGaps con start/end en segundos del MP4 y reason. Identifica
+de nuevo cada robot tras cortes; divide segment cuando pierdas continuidad.
+orientation solo si se verifica; direction es dirección de movimiento.
+Incluye autonomousActions con type (LAUNCH, HIVE_TIP, PARK, SCORE), second,
+evidence y coordenadas solo si se ven. Un estado desconocido es null.
+Si ya analizaste AUTO en la primera pasada, conserva sus puntos verificables y
+calibración autoCalibration: no los omitas en el resultado completo. Esta fase
+funciona sin marcas manuales. autoCalibration incluye el fotograma second, cuatro
+cameraPoints normalizados [0,1] en orden de esquinas de la cancha vista desde
+arriba, confidence, evidence y robots con teamNumber, alliance, box [x1,y1,x2,y2]
+normalizado de cámara y evidencia del dorsal en ese mismo fotograma. Usa null si
+no se puede verificar. OpenCV procesará esas referencias automáticamente.
+
 Devuelve el resultado de acuerdo con este JSON Schema:
 {json.dumps(result_schema(), ensure_ascii=False, indent=2)}
 {example}
@@ -347,6 +389,20 @@ def validate_result(raw, match_id, token, duration):
             if not all(math.isfinite(t) and 0 <= t <= duration for t in item['reviewedSeconds']):
                 raise ValueError('reviewAudit contiene segundos fuera del MP4')
     analysis = reviewable_analysis(raw, duration)
+    start = raw.get('autoStartMp4Seconds')
+    if start is not None:
+        ev = raw.get('autoStartEvidence') or {}
+        stamps = ev.get('seconds') or []
+        if not math.isfinite(start) or not 0<=start<duration or not stamps or not all(math.isfinite(t) and 0<=t<=duration for t in stamps):
+            raise ValueError('Inicio autónomo sin evidencia válida dentro del MP4')
+    for key in ('autoStartMp4Seconds','autoStartEvidence','autoCalibration'):
+        if key in raw:analysis[key]=raw[key]
+    if raw.get('autoCalibration') is not None:
+        from capture.autonomous import validate_config
+        if start is None:raise ValueError('La calibración automática requiere inicio confirmado')
+        calibration=dict(raw['autoCalibration'],autoStartMp4Seconds=start,startEvidence=raw.get('autoStartEvidence'))
+        validate_config(calibration,expected)
+        if calibration['second']>duration:raise ValueError('Calibración fuera del MP4')
     for robot, sanitized in zip(robots, analysis["robots"]):
         for key in (robot.keys() & sanitized.keys()) - {"evidence"}:
             if robot.get(key) is not None and sanitized.get(key) is None:
@@ -362,6 +418,16 @@ def validate_result(raw, match_id, token, duration):
                 raise ValueError(f"Trayectoria inválida para {robot['teamNumber']}")
             previous = second
         sanitized["track"] = track
+        if start is not None and any(p['phase']=='AUTO' and not start<=p['second']<=start+30 for p in track or []):
+            raise ValueError('Trayectoria AUTO fuera del período real')
+        for gap in robot.get('trackingGaps') or []:
+            if not 0<=gap['start']<=gap['end']<=duration:
+                raise ValueError('Intervalo sin seguimiento inválido')
+        for action in robot.get('autonomousActions') or []:
+            if not 0<=action['second']<=duration or (start is not None and not start<=action['second']<=start+30):
+                raise ValueError('Acción autónoma fuera de fase')
+        for key in ('trackingGaps','autonomousActions'):
+            if key in robot:sanitized[key]=robot[key]
     analysis.update({field: raw[field] for field in SCORE_FIELDS})
     if audit is not None: analysis["reviewAudit"] = audit
     analysis["model"] = "gemini-web"

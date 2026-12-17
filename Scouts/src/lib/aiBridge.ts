@@ -1,4 +1,5 @@
 import type { MatchEntry, PitReport } from './db'
+import type { TrackPoint } from './autonomous'
 
 type BackendObservation = {
   team_number?: number | null
@@ -26,6 +27,7 @@ const API = import.meta.env.VITE_SCOUT_API ?? '/ai-api'
 type CaptureSummary = { id: string; status: string; pendingFields?: string[] }
 type CaptureRobot = Record<string, unknown> & {
   teamNumber: unknown
+  track?: TrackPoint[] | null
   evidence?: Record<string, number[]>
   count_coverage?: Record<string, { reviewed: number; required: number; observed: number | null }>
 }
@@ -42,6 +44,7 @@ type CaptureReport = {
     alliances: Record<'red' | 'blue', { finalScore: number | null; officialAutoPoints: number | null }>
   }
   analysis: {
+    autoStartMp4Seconds?: number | null
     matchNumber: string | number | null
     redTeams: number[] | null
     blueTeams: number[] | null
@@ -169,6 +172,8 @@ export async function importCaptureReports(reportIds?: ReadonlySet<string>) {
       entries.set(id, {
         id, gameId: 'ftc-biobuzz-2026', matchNumber, teamNumber: String(team),
         alliance: isRed ? 'red' : 'blue',
+        track: robot?.track,
+        autoStartMp4Seconds: analysis.autoStartMp4Seconds,
         scoutName: nvidia?.status === 'COMPLETED' ? 'Gemini + NVIDIA · revisión pendiente' : 'Gemini · revisión pendiente', createdAt: Date.now(), values,
       })
     }

@@ -7,7 +7,8 @@ def scouting_entries():
     fields=['autoLeave','autoPark','autoLaunched','autoTips','teleopLaunched','teleopTips','gardenElements','launchAccuracy','defensePlayed','flowerElements','flowerNectar','endPark','driverSkill','robotSpeed']
     result=[]
     seen=set()
-    for match in matches():
+    stored_matches=matches()
+    for match in stored_matches:
         a=match['analysis'];number=str(a.get('matchNumber') or '')
         if not number:continue
         for r in a['robots']:
@@ -33,4 +34,9 @@ def scouting_entries():
             if key in seen:continue
             seen.add(key)
             result.append({'id':key,'gameId':'ftc-biobuzz-2026','matchNumber':number,'teamNumber':str(r['teamNumber']),'alliance':side,'scoutName':'Gemini · SQLite · revision pendiente','createdAt':int(datetime.fromisoformat(match['created_at']).timestamp()*1000),'values':values,'capture':{'matchId':match['match_id'],'sourceUrl':match.get('source_url'),'updatedAt':match.get('updated_at',match['created_at']),'status':match['validation_status'] if 'validation_status' in match else 'VALIDATED','robot':r,'allianceAutoPoints':a.get(side+'AutoPoints'),'allianceTeleopPoints':a.get(side+'TeleopPoints'),'allianceEndgamePoints':a.get(side+'EndgamePoints'),'scoreboardEvidence':a.get('scoreboardEvidence'),'reviewAudit':a.get('reviewAudit'),'qualityReview':a.get('qualityReview'),'officialReview':a.get('officialReview'),'syncedValues':dict(values)}})
+    for entry in result:
+        robot=entry['capture']['robot']
+        entry['track']=robot.get('track')
+        match=next((m for m in stored_matches if m['match_id']==entry['capture']['matchId']),None)
+        entry['autoStartMp4Seconds']=match['analysis'].get('autoStartMp4Seconds') if match else None
     return result

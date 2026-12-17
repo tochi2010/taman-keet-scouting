@@ -304,6 +304,29 @@ async def hermes_complete(match_id: str, request: Request):
     return {"state": "RECEIVED"}
 
 
+@router.post('/agent/{match_id}/autonomous',status_code=202)
+async def hermes_autonomous(match_id:str,request:Request):
+    """Accept preliminary observations without completing the full-match lease."""
+    require_hermes(request)
+    body=bytearray()
+    async for chunk in request.stream():
+        if len(body)+len(chunk)>MAX_RESULT_BYTES:raise HTTPException(413,'Resultado demasiado grande')
+        body.extend(chunk)
+    try:
+        raw=json.loads(body,parse_constant=reject_nonfinite)
+        if not isinstance(raw,dict) or not isinstance(raw.get('result'),dict):raise ValueError('Falta result')
+        path=report_path(match_id)
+        with web_queue_local.LOCK:
+            report=read_json(path)
+            job=report.get('web_job') or {}
+            import secrets
+            if job.get('state')!='AGENT_WORKING' or not secrets.compare_digest(str(job.get('agent_claim_id','')),str(raw.get('claimId') or '')):
+                raise HTTPException(409,'Este agente no tiene el trabajo activo')
+            from integrations.autonomous_exchange import accept
+            return accept(path,report,raw['result'],web_queue_local.clip_duration(report),job['token'])
+    except (ValueError,KeyError,TypeError) as exc:raise HTTPException(422,str(exc)) from exc
+
+
 @router.post("/agent/{match_id}/fail", status_code=202)
 async def hermes_fail(match_id: str, request: Request):
     require_hermes(request)

@@ -29,3 +29,14 @@ jobs:
           node --check frontend/app.js
           node --check frontend/gemini-web.js
           node --check frontend/match-viewer.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: Scouts/package-lock.json
+      - name: Frontend regression and production build
+        working-directory: Scouts
+        run: |
+          npm ci
+          npm test
+          npm run build

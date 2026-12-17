@@ -30,6 +30,8 @@ def init_db() -> None:
     """)
     from .scouting_store import migrate
     migrate(conn)
+    from .autonomous import migrate as migrate_autonomous
+    migrate_autonomous(conn)
     conn.commit()
     conn.close()
 

@@ -1,5 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { GameConfig } from '../types/gameConfig'
+import type { TrackPoint } from './autonomous'
 
 export interface MatchEntry {
   id: string
@@ -9,6 +10,9 @@ export interface MatchEntry {
   alliance?: 'red' | 'blue'
   scoutName: string
   createdAt: number
+  /** Optional additive metadata; existing IndexedDB records need no migration. */
+  track?: TrackPoint[] | null
+  autoStartMp4Seconds?: number | null
   capture?: {
     matchId: string; sourceUrl?: string; updatedAt: string; status: string
     robot: Record<string, unknown>
