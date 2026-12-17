@@ -161,11 +161,14 @@ def statistics(items):
     for r in items:
         key = (r['matchId'],r['teamNumber'])
         if key not in by_match or coverage(r)['fraction'] > coverage(by_match[key])['fraction']:
-            by_match[key] = dict(r,outcomes=dict(r.get('outcomes') or {}))
+            by_match[key] = dict(r,outcomes=dict(r.get('outcomes') or {}),actions=[])
     for r in items:
         selected=by_match[(r['matchId'],r['teamNumber'])]
         for k,v in (r.get('outcomes') or {}).items():
             if selected['outcomes'].get(k) is None and v is not None:selected['outcomes'][k]=v
+        for action in r.get('actions') or []:
+            if not any(a['type']==action['type'] and abs(a['second']-action['second'])<.125 for a in selected['actions']):
+                selected['actions'].append(action)
     items = list(by_match.values())
     complete = [r for r in items if coverage(r)['complete']]
     valid = [r for r in items if r.get('autoStartMp4Seconds') is not None and len(r['track']) >= 2]
@@ -177,7 +180,10 @@ def statistics(items):
     signatures = [tuple((round(p['x']/10),round(p['y']/10)) for p in [r['track'][0],r['track'][len(r['track'])//2],r['track'][-1]]) for r in complete]
     counts = Counter(signatures)
     park = [r['outcomes']['autoPark'] for r in items if isinstance((r.get('outcomes') or {}).get('autoPark'),bool)]
-    first = [min(a['second']-r['autoStartMp4Seconds'] for a in r.get('actions',[]) if 0<=a['second']-r['autoStartMp4Seconds']<=30) for r in complete if r.get('actions')]
+    first=[]
+    for r in complete:
+        observed=[a['second']-r['autoStartMp4Seconds'] for a in r.get('actions',[]) if a['type'] not in {'STOP','TURN'} and 0<=a['second']-r['autoStartMp4Seconds']<=30]
+        if observed:first.append(min(observed))
     groups={}
     for r in complete:
         p=r['track'][0]

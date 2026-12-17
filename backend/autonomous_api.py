@@ -37,6 +37,14 @@ def heatmap(team:int,kind:str='transit',event:str|None=None,match:str|None=None,
     chosen={}
     for r in items:
         if r['matchId'] not in chosen or r['coverage']['fraction']>chosen[r['matchId']]['coverage']['fraction']:chosen[r['matchId']]=r
+    if kind in {'launch','score','stop'}:
+        for mid,selected in list(chosen.items()):
+            actions={}
+            for r in items:
+                if r['matchId']!=mid:continue
+                for a in r.get('actions') or []:
+                    actions.setdefault((a['type'],round(a['second']*4)),a)
+            chosen[mid]=dict(selected,actions=list(actions.values()))
     return {'cells':store.heatmap(list(chosen.values()),kind,normalize),'coverage':store.statistics(items)}
 
 

@@ -164,3 +164,14 @@ def test_job_survives_new_connections():
     init_db()
     assert job('partido_000000000000')['state']=='NEEDS_CALIBRATION'
     assert job('partido_000000000000')['config']['test'] is True
+
+
+def test_complete_local_route_combines_gemini_actions_without_double_counting():
+    local=route();local['actions']=[{'type':'STOP','second':8}]
+    gemini=copy.deepcopy(local);gemini['source']='gemini-web'
+    gemini['track']=gemini['track'][:5]
+    gemini['actions']=[{'type':'LAUNCH','second':12,'completed':True}]
+    stats=store.statistics([local,gemini,copy.deepcopy(gemini)])
+    assert stats['matches']==1
+    assert stats['actionsCompleted']=={'LAUNCH':1}
+    assert stats['averageFirstActionSeconds']==4.5
