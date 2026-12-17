@@ -3,9 +3,13 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("TAMAN_KEET_DATA_ROOT", str(Path(__file__).resolve().parents[1]))).resolve()
 
 class Settings(BaseSettings):
+    first_api_username: str | None = None
+    first_api_token: str | None = None
+    first_api_base_url: str = "https://ftc-api.firstinspires.org"
+    first_season: int = 2026
     app_env: str = "local"
     database_url: str = "sqlite:///./data/scout.db"
     host: str = "127.0.0.1"

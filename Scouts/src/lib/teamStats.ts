@@ -39,7 +39,8 @@ export function computeTeamStats(matches: MatchEntry[], fields: GameField[]): Te
       const avgByField: Record<string, number> = {}
       const stdDevByField: Record<string, number> = {}
       for (const field of numericFields) {
-        const values = teamMatches.map((m) => toNumber(m.values[field.id]))
+        const values = teamMatches.map((m) => m.values[field.id]).filter((v): v is number | boolean => typeof v === 'number' && Number.isFinite(v) || typeof v === 'boolean').map(v => toNumber(v))
+        if (!values.length) continue
         avgByField[field.id] = average(values)
         stdDevByField[field.id] = stdDev(values)
       }

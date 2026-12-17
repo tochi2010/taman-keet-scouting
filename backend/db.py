@@ -11,6 +11,8 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(db_path(), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     return conn
 
 def init_db() -> None:
@@ -26,6 +28,8 @@ def init_db() -> None:
     CREATE INDEX IF NOT EXISTS idx_obs_team ON observations(team_number);
     CREATE INDEX IF NOT EXISTS idx_obs_match ON observations(match_id);
     """)
+    from .scouting_store import migrate
+    migrate(conn)
     conn.commit()
     conn.close()
 

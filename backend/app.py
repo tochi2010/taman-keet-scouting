@@ -2,7 +2,7 @@ import json, math, re, shutil, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
-from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File
+from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile, File, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -27,6 +27,8 @@ from capture.signal_scout import missing_match_fields, resume_pending_analyses, 
 
 app = FastAPI(title="Taman Keet AI Scout", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_methods=["*"], allow_headers=["*"])
+from backend.scouting_api import router as scouting_router
+app.include_router(scouting_router)
 app.include_router(web_router)
 app.include_router(web_local_router)
 app.include_router(twitch_setup_router)
@@ -40,6 +42,10 @@ def one(sql, params=()):
 @app.on_event("startup")
 def startup():
     init_db()
+    from backend.scouting_store import reconcile
+    reconcile()
+    from capture.automated import start_worker
+    start_worker()
     if settings.gemini_web:
         web_queue.start_worker()
     if settings.gemini_web_local:
@@ -50,6 +56,10 @@ def startup():
 
 @app.on_event("shutdown")
 def shutdown():
+    from capture.automated import stop
+    stop()
+    from integrations.browser_manager import stop as stop_browser
+    stop_browser()
     if settings.gemini_web:
         web_queue.stop_worker()
     if settings.gemini_web_local:
@@ -65,7 +75,7 @@ def require_legacy():
 def home(): return (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
 
 @app.get("/api/health")
-def health(): return {"ok": True, "service":"taman-keet-ai-scout", "mode":settings.analysis_mode}
+def health(): return {"ok": True, "service":"taman-keet-ai-scout", "mode":settings.analysis_mode,"scouting_sqlite":True}
 
 @app.get("/api/status")
 def status():
@@ -543,3 +553,65 @@ def rankings(): return team_rankings()
 def exports(): return export_all()
 @app.get("/api/system/metrics")
 def metrics(): return {"status":status(),"providers":providers()}
+
+@app.get('/control', response_class=HTMLResponse)
+def automatic_control():
+    import os
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(os.environ.get('TAMAN_KEET_FRONTEND','http://127.0.0.1:5173/?vista=automatica'))
+
+def automatic_action(request: Request):
+    allowed={f'http://{host}:{port}' for host in ('localhost','127.0.0.1') for port in (settings.port,5173)}
+    if request.headers.get('X-Scouting-Action') != 'automatic-scouting' or request.headers.get('Origin') not in {None,*allowed}:
+        raise HTTPException(403,'Inicia esta accion desde el panel local')
+
+@app.post('/api/automatic/start',dependencies=[Depends(automatic_action)])
+def automatic_start(url: str,event: str | None=None):
+    from capture.automated import start
+    try:return start(url,event)
+    except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+
+@app.get('/api/automatic/status')
+def automatic_status():
+    from capture.automated import jobs
+    return jobs()
+
+@app.post('/api/automatic/stop',dependencies=[Depends(automatic_action)])
+def automatic_stop():
+    from capture.automated import stop
+    return stop()
+
+@app.post('/api/automatic/segment/{job_id}',dependencies=[Depends(automatic_action)])
+def automatic_segment(job_id: str,start: float,end: float):
+    from capture.automated import jobs,make_clip
+    for job in jobs():
+        if job['id']==job_id:
+            source=ROOT/settings.recordings_dir/'sessions'/job_id/'source.mp4'
+            if not source.exists() or not 0<=start<end or end-start>3600 or end>job.get('duration_seconds',0):
+                raise HTTPException(422,'Intervalo inválido o fuente no disponible')
+            return {'match_id':make_clip(job,source,start,end)}
+    raise HTTPException(404,'Sesión no encontrada')
+
+@app.get('/api/automatic/bridge/status')
+def bridge_status():
+    from integrations import browser_manager
+    value=browser_manager.status()
+    value.update(running=browser_manager.PROCESS is not None and browser_manager.PROCESS.poll() is None,available=True,stopRequested=(browser_manager.HOME/'gemini-bridge-stop').exists())
+    return value
+
+@app.post('/api/automatic/bridge/start',dependencies=[Depends(automatic_action)])
+def bridge_start():
+    from integrations.browser_manager import start
+    return start()
+
+@app.post('/api/automatic/bridge/stop',dependencies=[Depends(automatic_action)])
+def bridge_stop():
+    from integrations.browser_manager import stop
+    return stop()
+
+@app.middleware('http')
+async def packaged_frontend_api(request: Request, call_next):
+    if request.scope['path'].startswith('/ai-api/'):
+        request.scope['path']=request.scope['path'][7:]
+        request.scope['raw_path']=request.scope['path'].encode()
+    return await call_next(request)

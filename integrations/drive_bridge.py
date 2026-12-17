@@ -70,6 +70,17 @@ def result_schema():
             for name in SCOREBOARD_FIELDS
         }},
     )
+    properties['reviewAudit'] = {
+        'type': 'object', 'additionalProperties': False,
+        'required': ['reviewedPhases', 'unresolved'],
+        'properties': {
+            'reviewedPhases': {'type': 'array', 'items': {'enum': ['AUTO','TELEOP','ENDGAME','SCOREBOARD','PIT']}, 'uniqueItems': True},
+            'unresolved': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
+                'required': ['path','reason','reviewedSeconds'], 'properties': {
+                    'path': {'type': 'string', 'minLength': 2},
+                    'reason': {'type': 'string', 'minLength': 12},
+                    'reviewedSeconds': {'type': 'array', 'minItems': 1, 'items': {'type': 'number'}}}}}}
+    }
     schema["required"] += ["matchId", "replyToken", "scoreboardEvidence", *SCORE_FIELDS]
     robot = properties["robots"]["items"]
     robot["properties"]["track"] = {
@@ -259,6 +270,44 @@ Guía de llenado para Scouting
    dato, ponlo en null. No muevas marcas para hacerlas entrar en el rango.
    Descarta marcadores de otro partido aunque aparezcan al final del video.
 
+5. REVISIÓN EXHAUSTIVA ANTES DE RESPONDER (contrato de revisión v2).
+   Haz una pasada para identidad/marcador, una para AUTO, otra para TELEOP,
+   otra para ENDGAME y una última para pit/subjetivo. Sigue individualmente a
+   los cuatro robots; usa pausas y repite las acciones confusas. Revisa de
+   principio a fin los intervalos de cada fase, no solo el inicio y el final.
+   Vuelve después a todos los campos null. No termines con campos vacíos por
+   haberlos olvidado; completa todo lo que sea observable y justifica el resto.
+   Verifica especialmente autoLeave, autoPark, autoLaunched, autoTips,
+   teleopLaunched, teleopTips, gardenElements, flowerElements, flowerNectar y
+   endPark; distingue CELL, GARDEN, FLOWER y un HIVE TIP real. Revisa también
+   startSpot, launchAccuracy, defensePlayed, driverSkill, robotSpeed, tags,
+   notes, drivetrainType, pitCanLaunch, pitCanFlower, pitNotes y track.
+   Para pitCanLaunch/pitCanFlower marca true cuando veas una acción que
+   demuestre la capacidad y cita ese segundo. No realizarla NO demuestra
+   incapacidad. Precisión requiere ver intentos y resultados; si no lanza o
+   no se ve el resultado, conserva null, no asignes 3 por defecto.
+   No inventes identificadores provisionales: nunca uses 99999 ni otro número
+   como placeholder. Amplía la revisión de marcador y dorsales. Si no confirmas
+   los cuatro equipos, informa del bloqueo; no fabriques un informe válido.
+   Verifica que todos los conteos coincidan con sus acciones y marcas, sin
+   duplicar rebotes, fotogramas, repeticiones o cambios de cámara.
+   Una ausencia/valor false/contador 0 requiere observar la fase pertinente;
+   un único fotograma no demuestra que no hubo acciones durante toda la fase.
+   No rellenes puntos de fase si el desglose no se muestra.
+
+6. Incluye reviewAudit en el objeto final (también si todos los datos se conocen).
+   reviewedPhases es ["AUTO","TELEOP","ENDGAME","SCOREBOARD","PIT"], solo tras
+   revisar esas categorías. unresolved lleva una entrada por CADA null del
+   marcador o de un robot, incluido track. Usa rutas JSON Pointer, por ejemplo
+   /robots/0/launchAccuracy o /redAutoPoints, reason con la causa concreta
+   (oclusión, fuera de cámara, marcador ilegible, desglose no mostrado,
+   acción no demostrada, clip incompleto) y reviewedSeconds con los segundos
+   del MP4 que revisaste para decidirlo. No inventes esa revisión.
+   Si al volver al video resuelves un campo, rellénalo con evidencia y elimina
+   su entrada de unresolved. Un null justificado por límites del video es
+   preferible a un número inventado. La app devolverá los errores y omisiones
+   para otra pasada; no declares "completo" por llenar claves sin datos.
+
 Devuelve el resultado de acuerdo con este JSON Schema:
 {json.dumps(result_schema(), ensure_ascii=False, indent=2)}
 {example}
@@ -289,6 +338,14 @@ def validate_result(raw, match_id, token, duration):
     for key in ("redScore", "blueScore", *SCORE_FIELDS):
         if raw[key] is not None and (type(raw[key]) is not int or raw[key] < 0):
             raise ValueError(f"Puntuación inválida en {key}")
+    for robot in robots:
+        if re.search(r'placeholder|equipo ficticio|equipo desconocido', robot.get('notes') or '', re.I):
+            raise ValueError(f"Identidad provisional no permitida para el equipo {robot['teamNumber']}; confirma el dorsal en el video")
+    audit = raw.get('reviewAudit')
+    if audit:
+        for item in audit['unresolved']:
+            if not all(math.isfinite(t) and 0 <= t <= duration for t in item['reviewedSeconds']):
+                raise ValueError('reviewAudit contiene segundos fuera del MP4')
     analysis = reviewable_analysis(raw, duration)
     for robot, sanitized in zip(robots, analysis["robots"]):
         for key in (robot.keys() & sanitized.keys()) - {"evidence"}:
@@ -306,6 +363,7 @@ def validate_result(raw, match_id, token, duration):
             previous = second
         sanitized["track"] = track
     analysis.update({field: raw[field] for field in SCORE_FIELDS})
+    if audit is not None: analysis["reviewAudit"] = audit
     analysis["model"] = "gemini-web"
     analysis["scoreboardEvidence"] = raw["scoreboardEvidence"]
     return analysis

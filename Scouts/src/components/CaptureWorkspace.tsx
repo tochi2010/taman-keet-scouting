@@ -63,7 +63,7 @@ function isPending(clip: Clip) {
   return clip.state === 'READY' && !clip.sent && clip.received === 0
 }
 
-function TwitchSetup() {
+export function TwitchSetup() {
   const [status, setStatus] = useState('')
   const [saving, setSaving] = useState(false)
   const action = { 'X-Scouting-Action': 'twitch-credentials' }
@@ -107,7 +107,7 @@ function TwitchSetup() {
           <input name="clientId" required maxLength={128} autoComplete="off" spellCheck={false}
             className="min-h-11 rounded-xl border border-n33 bg-n12 px-3" />
         </label>
-        <label className="grid gap-1">Client Secret
+        <label className="grid gap-1">Client Secret (clave API de aplicación)
           <input type="password" name="clientSecret" required maxLength={128} autoComplete="new-password"
             className="min-h-11 rounded-xl border border-n33 bg-n12 px-3" />
         </label>
@@ -117,6 +117,63 @@ function TwitchSetup() {
         </div>
       </form>
     </details>
+  )
+}
+
+type BridgeStatus = { state: string; message: string; matchId: string | null; running: boolean; available: boolean; stopRequested: boolean }
+
+function GeminiBridgePanel({ enabled }: { enabled: boolean }) {
+  const [status, setStatus] = useState<BridgeStatus | null>(null)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const bridgeHeaders = { 'X-Scouting-Action': 'automatic-scouting' }
+  const endpoint = '/api/automatic/bridge'
+  useEffect(() => {
+    if (!enabled) return
+    let active = true
+    const controller = new AbortController()
+    async function poll() {
+      try {
+        const response = await request(endpoint + '/status', { headers: { 'X-Scouting-Action': 'automatic-scouting' }, signal: controller.signal })
+        const data = await response.json() as BridgeStatus
+        if (active) setStatus(data)
+      } catch {
+        if (active) setStatus(null)
+      }
+    }
+    void poll()
+    const timer = window.setInterval(poll, 1500)
+    return () => { active = false; controller.abort(); window.clearInterval(timer) }
+  }, [enabled])
+  async function control(action: 'start' | 'stop') {
+    setBusy(true)
+    setError('')
+    try {
+      const response = await request(endpoint + '/' + action, { method: 'POST', headers: bridgeHeaders })
+      setStatus(await response.json() as BridgeStatus)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo controlar el puente.')
+    } finally { setBusy(false) }
+  }
+  const labels: Record<string, string> = { STOPPED: 'Detenido', STARTING: 'Iniciando', LOGIN: 'Conectar Google', IDLE: 'Esperando partidos', UPLOADING: 'Subiendo video', ANALYZING: 'Analizando', VALIDATING: 'Validando JSON', OFFLINE: 'Sin conexión local', ERROR: 'Requiere atención' }
+  return (
+    <section className="rounded-[18px] border border-n33 bg-n215 p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="text-lg font-bold">Gemini · análisis automático (beta)</h2>
+          <p className="mt-1 text-sm text-n75">Controla el puente local sin abrir CMD. Gemini se abre en su propia ventana de Chrome.</p></div>
+        <span className="rounded-full bg-n27 px-3 py-1 text-sm font-semibold">{status ? (labels[status.state] ?? status.state) : 'No disponible'}</span>
+      </div>
+      <p role="status" className="mt-3 text-sm">{status?.message ?? 'Inicia Captura AI con el paquete de prueba actualizado.'}</p>
+      {status?.matchId && <p className="mt-1 break-all font-mono text-xs text-n75">{status.matchId}</p>}
+      {status?.stopRequested && <p className="mt-2 text-sm">Se detendrá al finalizar el trabajo actual.</p>}
+      {status && !status.available && <p className="mt-2 text-sm">Falta el ejecutable del puente junto al lanzador.</p>}
+      {error && <p role="alert" className="mt-2 text-sm">{error}</p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button className={primary} disabled={!enabled || !status?.available || status.running || busy} onClick={() => void control('start')}>Conectar e iniciar Gemini</button>
+        <button className={secondary} disabled={!status?.running || status.stopRequested || busy} onClick={() => void control('stop')}>Detener análisis</button>
+      </div>
+      <p className="mt-3 text-xs text-n75">Al iniciar, autorizas el envío de los MP4 pendientes a Gemini Web. Inicia sesión directamente en Google si se solicita. No se usa una API key. Revisa las condiciones de uso y los resultados antes de publicarlos en Partidos.</p>
+    </section>
   )
 }
 
@@ -311,6 +368,8 @@ export function CaptureWorkspace({ openMatches }: { openMatches: () => void }) {
           if (file) importVideo(file)
         }} />
       </section>
+
+      <GeminiBridgePanel enabled={!!workspace?.enabled} />
 
       {notice && <p role="status" className="whitespace-pre-line break-words rounded-xl bg-n27 px-4 py-3 text-sm">{notice}</p>}
 

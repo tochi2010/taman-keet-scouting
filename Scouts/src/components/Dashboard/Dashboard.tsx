@@ -140,6 +140,7 @@ export function Dashboard() {
 
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-5 p-4 pb-16 text-left sm:p-6">
+      {matches.some(m => m.scoutName.includes('SQLite')) && <p className="text-sm text-n75">Los promedios de IA excluyen valores desconocidos. Las sumas pueden tener cobertura parcial; revisa las evidencias y la cobertura en Captura automática.</p>}
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h1 className="text-[32px] font-extrabold [font-stretch:75%]">Análisis</h1>
         <span className="text-sm text-n75">

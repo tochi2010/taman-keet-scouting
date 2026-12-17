@@ -19,10 +19,13 @@ dependencies = [
   "numpy>=2.0,<3",
   "streamlink>=7,<10",
   "yt-dlp[default]",
+  "rapidocr-onnxruntime>=1.4,<2",
+  "playwright>=1.50,<2",
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<9"]
+package = ["pyinstaller>=6,<7"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

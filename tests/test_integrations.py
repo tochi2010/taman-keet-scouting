@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from integrations.ftcscout import discover_todays_events
 from integrations.nvidia import build_reviewed_analysis
 
@@ -10,7 +11,7 @@ def test_ftcscout_parser_uses_only_stream_links(monkeypatch):
             if url.endswith("/"): return Response('<a href="/events/2026/ABC/matches">Event A</a>')
             return Response('November 21, 2026 <a href="https://example.com/live">live</a>')
     monkeypatch.setattr("integrations.ftcscout.httpx.Client", Client)
-    result = discover_todays_events()
+    result = discover_todays_events(datetime(2026,11,21,tzinfo=timezone.utc))
     assert result[0]["livestream_url"] == "https://example.com/live"
 
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowsOutIcon, CalendarDotsIcon } from '@phosphor-icons/react'
 import schedule from '../data/horario-mxtlq.json'
 import { inputCls } from './ui'
+import { useEventStore } from '../store/useEventStore'
 
 const matches = schedule.matches
 const storageKey = `scouting.schedule.current.v1.${schedule.eventId}`
@@ -23,6 +24,7 @@ function loadManualMatch() {
 }
 
 export function ScoutingSchedule() {
+  const officialMatches = useEventStore((state) => state.matches)
   const section = useRef<HTMLElement>(null)
   const [manualMatch, setManualMatch] = useState(loadManualMatch)
   const [now, setNow] = useState(Date.now)
@@ -134,6 +136,7 @@ export function ScoutingSchedule() {
           {visible.map((match, index) => {
             const offset = firstVisible + index - currentIndex
             const role = offset === 0 && manualMatch === null && startedIndex < 0 ? 'Primer partido' : matchRoles[offset + 2]
+            const official = officialMatches.find((item) => item.matchNumber === match.number)
 
             return (
               <li
@@ -147,12 +150,18 @@ export function ScoutingSchedule() {
                   <p className={`text-xs font-bold ${offset === 0 ? 'text-acc-t' : 'text-n75'}`}>{role}</p>
                   <p className={`font-extrabold ${offset === 0 ? 'text-2xl' : 'text-lg'}`}>Partido {match.number}</p>
                   <time className="font-mono text-sm text-n75" dateTime={new Date(match.time).toISOString()}>{scheduleTime.format(match.time)}</time>
+                  {official?.redScore != null && official.blueScore != null && (
+                    <p className="mt-1 text-xs font-bold text-grn">Oficial: {official.redScore} · {official.blueScore}</p>
+                  )}
                 </div>
                 {(['red', 'blue'] as const).map((alliance) => (
                   <div key={alliance} className={`min-w-0 rounded-lg border-l-4 bg-n215 px-3 py-2 ${
                     alliance === 'red' ? 'border-red-500' : 'border-blue-500'
                   }`}>
-                    <p className="mb-1 text-xs font-bold text-n75">{alliance === 'red' ? 'Alianza roja' : 'Alianza azul'}</p>
+                    <p className="mb-1 text-xs font-bold text-n75">
+                      {alliance === 'red' ? 'Alianza roja' : 'Alianza azul'}
+                      {official?.[`${alliance}Score`] != null && ` · ${official[`${alliance}Score`]} pts oficiales`}
+                    </p>
                     <ul className="grid gap-1.5">
                       {match[alliance].map((assignment) => (
                         <li key={assignment.station} className="flex flex-wrap items-baseline gap-x-2 text-sm">

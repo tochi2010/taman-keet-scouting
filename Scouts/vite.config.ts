@@ -9,7 +9,7 @@ export default defineConfig({
   server: {
     proxy: {
       '/ai-api': {
-        target: 'http://127.0.0.1:8000',
+        target: process.env.SCOUT_API_URL ?? 'http://127.0.0.1:8001',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/ai-api/, ''),
       },

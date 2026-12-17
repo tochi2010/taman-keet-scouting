@@ -1,5 +1,7 @@
 # Tamán Keet Scouting para Windows
 
+> Esta rama incluye la app unificada y el analizador automático **experimental**. Hay fallos pendientes en la detección de algunos videos y en la recepción de respuestas de Gemini. Consulta [estado actual e instrucciones del nuevo ejecutable](docs/AUTOMATED_SCOUTING.md) antes de usarlo.
+
 1. Descarga `TamanKeet-Scouting-Windows.zip` desde Releases y extrae el ZIP completo en una carpeta.
 2. Abre `Iniciar Scouting.exe`. El primer inicio instala las dependencias de Python y de la interfaz web.
 3. Usa la pestaña **Captura** para empezar. También puedes iniciar la app con `.\start-all.ps1`.

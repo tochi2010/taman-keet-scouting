@@ -447,3 +447,17 @@ def test_is_web_report_detects_local_mode(tmp_recordings):
     legacy_report = {"analysis_stage": "Gemini Web Local: MP4 listo"}
     atomic_json(report_path, legacy_report)
     assert web_queue_local.is_web_report(legacy_report) is True
+
+
+def test_quality_review_requeues_once_and_keeps_previous_observations(tmp_recordings):
+    from integrations.drive_bridge import fictional_result_example, read_json
+    path=tmp_recordings/'partido_121212121212.json'
+    path.with_suffix('.mp4').write_bytes(b'fake')
+    raw=fictional_result_example();raw.update(matchId=path.stem,replyToken='a'*48)
+    atomic_json(path,{'analysis_mode':'GEMINI_WEB_LOCAL','clip_duration':160,'analysis':raw,'raw_analysis':raw,'web_job':{'state':'VALIDATED','attempts':0,'created':1,'token':'a'*48}})
+    assert web_queue_local.queue_quality_review(path)
+    report=read_json(path)
+    assert report['raw_analysis']==raw and report['analysis']==raw
+    assert report['web_job']['state']=='QUEUED'
+    report['web_job']['state']='VALIDATED';atomic_json(path,report)
+    assert not web_queue_local.queue_quality_review(path)
