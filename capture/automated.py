@@ -61,6 +61,12 @@ def run_job(job):
     import yt_dlp
     folder=ROOT/settings.recordings_dir/'sessions'/job['id'];folder.mkdir(parents=True,exist_ok=True)
     source=folder/'source.mp4'
+    if source.is_file() and job.get('duration_seconds') and not job.get('is_live'):
+        # Resuming a local VOD needs neither another download nor another network
+        # metadata extraction. The detector rechecks the actual file duration.
+        update(job,'DETECTING_MATCH',capture_seconds=job['duration_seconds'])
+        analyze_source(job,source)
+        return
     last_progress=[0.0]
     def progress(d):
         if STOP.is_set():raise RuntimeError('STOPPED')
@@ -130,11 +136,17 @@ def make_clip(job,source,start,end):
 def analyze_source(job,source):
     import cv2
     from capture.scoreboard_ocr import ScoreboardOCR,Boundaries
-    from capture.signal_scout import PROFILE
+    from capture.match_search import MatchSearch
     reader=ScoreboardOCR(clock_region=job.get('clock_region'));bounds=Boundaries();cap=cv2.VideoCapture(str(source))
-    duration=cap.get(cv2.CAP_PROP_FRAME_COUNT)/max(1,cap.get(cv2.CAP_PROP_FPS));last_end=0
+    duration=cap.get(cv2.CAP_PROP_FRAME_COUNT)/max(1,cap.get(cv2.CAP_PROP_FPS))
+    last_end=float(job.get('last_completed_seconds') or 0)
+    search=MatchSearch(last_end)
+    started=time.monotonic();last_update=0;high_water=0;previous_mode=None
+    base_samples=job.get('search_samples',0);base_inspections=job.get('inspection_samples_skipped',0)
     try:
-        second=max(0,int(job.get('active_match_start_seconds') or job.get('last_completed_seconds') or (job.get('analysis_seconds',0)-330)))
+        second=max(0,int(job.get('active_match_start_seconds') or job.get('last_completed_seconds') or ((job.get('analysis_seconds') or 0)-330)))
+        scan_start=second
+        high_water=second
         while second<int(duration):
             if STOP.is_set():update(job,'STOPPED');return
             cap.set(cv2.CAP_PROP_POS_MSEC,second*1000);ok,frame=cap.read()
@@ -142,11 +154,28 @@ def analyze_source(job,source):
                 second+=6
                 continue
             reading=reader.read(frame);interval=bounds.observe(second,reading)
-            update(job,analysis_seconds=second,active_match_start_seconds=bounds.start,detected_match=reading['match_number'],detected_teams=reading['teams'],last_ocr=reading['text'][:600])
+            high_water=max(high_water,second)
+            following=search.advance(second,reading,bounds,interval)
+            now=time.monotonic()
+            values=dict(analysis_seconds=high_water,scan_position_seconds=second,
+                active_match_start_seconds=bounds.start,detected_match=reading['match_number'],
+                detected_teams=reading['teams'],last_ocr=reading['text'][:600],
+                scan_mode=search.mode,search_step_seconds=search.step,
+                search_samples=base_samples+search.samples,inspection_samples_skipped=base_inspections+search.inspections,
+                search_video_seconds_per_wall_second=round(max(0,high_water-scan_start)/max(.001,now-started),2))
+            if search.mode!=previous_mode:
+                labels={'SKIP_INSPECTION':'Saltando pantallas de inspección · muestras cada 30 s',
+                    'SEARCH':'Búsqueda rápida de partidos',
+                    'VERIFY_START':'Marcador encontrado · retrocediendo para verificar inicio',
+                    'MATCH_END':'Inicio confirmado · buscando final sin releer toda la fase de juego'}
+                values['last_log']=labels[search.mode]
+                previous_mode=search.mode
+            if now-last_update>=.75 or interval or values.get('last_log'):
+                update(job,**values);last_update=now
             if interval and interval[0]>=last_end:
                 make_clip(job,source,interval[0],min(duration,interval[1]));last_end=interval[1]
                 update(job,last_completed_seconds=last_end,active_match_start_seconds=None)
-            second+=2 if bounds.start is not None and second-bounds.start>125 else (10 if bounds.start is not None else 6)
+            second=following
         update(job,'COMPLETED' if job['clips'] else 'NEEDS_REVIEW',last_log='Detección local terminada; Gemini tiene su propia cola' if job['clips'] else 'No se confirmaron límites; usa corrección manual del segmento')
     finally:cap.release()
 

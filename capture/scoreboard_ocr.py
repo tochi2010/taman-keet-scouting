@@ -1,5 +1,6 @@
 """Selective CPU OCR and conservative scoreboard match boundaries."""
 import re
+import unicodedata
 import cv2
 import numpy as np
 
@@ -8,13 +9,25 @@ class ScoreboardOCR:
         self.clock_region=clock_region
         from rapidocr_onnxruntime import RapidOCR
         self.engine=RapidOCR(det_use_cuda=False,cls_use_cuda=False,rec_use_cuda=False,
-                             intra_op_num_threads=2,inter_op_num_threads=1)
+                             intra_op_num_threads=2,inter_op_num_threads=1,
+                             det_limit_type='max',det_limit_side_len=960)
         self.clock_box=None
         self.cached=None
         self.calls=0
+        self.inspection_reference=None
+        self.inspection_reading=None
+        self.inspection_cache_hits=0
+        self.engine_calls=0
     def read(self, frame):
         h,w=frame.shape[:2]
         self.calls+=1
+        thumb=cv2.cvtColor(cv2.resize(frame,(160,90)),cv2.COLOR_BGR2GRAY)
+        if self.clock_region is None and self.inspection_reference is not None and self.inspection_cache_hits<3:
+            delta=cv2.absdiff(thumb,self.inspection_reference)
+            if float(np.mean(delta))<4 and float(np.percentile(delta,95))<15:
+                self.inspection_cache_hits+=1
+                return dict(self.inspection_reading,cached_inspection=True)
+        self.inspection_cache_hits=0
         if self.clock_region is not None:
             x1,y1,x2,y2=self.clock_region
             if not (0<=x1<x2<=1 and 0<=y1<y2<=1):
@@ -22,6 +35,7 @@ class ScoreboardOCR:
             crop=frame[int(y1*h):int(y2*h),int(x1*w):int(x2*w)]
             if not crop.size:raise ValueError('La región del reloj está vacía')
             crop=cv2.resize(crop,None,fx=3,fy=3,interpolation=cv2.INTER_LINEAR)
+            self.engine_calls+=1
             words,_=self.engine.text_rec(crop)
             text,confidence=words[0] if words else ('',0)
             clock=re.fullmatch(r'([0-2])[:.]([0-5]\d)',text.strip())
@@ -37,8 +51,9 @@ class ScoreboardOCR:
             x1,y1,x2,y2=self.clock_box
             crop=frame[int(y1*h):int(y2*h),int(x1*w):int(x2*w)]
             if crop.size:
+                self.engine_calls+=1
                 words,_=self.engine.text_rec(crop)
-                text,confidence=words[0]
+                text,confidence=words[0] if words else ('',0)
                 clock=re.fullmatch(r'([0-2]):([0-5]\d)',text)
                 if clock and confidence>=0.85:
                     timer=int(clock[1])*60+int(clock[2])
@@ -49,6 +64,7 @@ class ScoreboardOCR:
         words=[];clock_box=None
         for y1,y2 in [(0.72,1.0),(0.0,0.30)]:
             band=frame[int(h*y1):int(h*y2)]
+            self.engine_calls+=1
             result,_=self.engine(band,use_cls=False)
             for box,text,confidence in result or []:
                 if float(confidence)<0.75:continue
@@ -61,10 +77,21 @@ class ScoreboardOCR:
         text=' '.join(words)
         clocks=re.findall(r'(?<!\d)([0-2]):([0-5]\d)(?!\d)',text)
         timer=int(clocks[0][0])*60+int(clocks[0][1]) if len(clocks)==1 else None
-        match=re.search(r'(?:qualification|qual|match|partido|qm)\s*#?\s*(\d{1,3})',text,re.I)
+        normalized=''.join(c for c in unicodedata.normalize('NFKD',text) if not unicodedata.combining(c))
+        match=re.search(r'(?:qualification|qualificacao|qualificatoria|qual|practice|treino|match|partido|partida|qm)\s*#?\s*(\d{1,3})',normalized,re.I)
         teams=sorted(set(int(n) for n in re.findall(r'(?<!\d)\d{3,5}(?!\d)',text)))
         reading={'timer':timer,'match_number':match[1] if match else None,'teams':teams,'text':text,
                  'results':bool(re.search(r'final|results|resultados|winner|victoria|leave.{0,10}park',text,re.I))}
+        inspection=bool(re.search(r'robot\s*inspection|inspecao.{0,20}robo|inspection\s*status|not\s*started.{0,30}in\s*progress.{0,40}passed',normalized,re.I))
+        reading['screen']='INSPECTION' if inspection else 'MATCH' if timer is not None and (match or len(teams)>=4) else 'OTHER'
+        if inspection:
+            reading.update(timer=None,match_number=None,results=False)
+            self.inspection_reference=thumb
+            self.inspection_reading=dict(reading)
+            clock_box=None
+        else:
+            self.inspection_reference=None
+            self.inspection_reading=None
         self.clock_box=clock_box;self.cached=reading
         return reading
 
